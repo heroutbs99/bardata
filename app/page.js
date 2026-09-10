@@ -4,19 +4,8 @@
 /* eslint-disable @next/next/no-img-element */
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Download,
-  QrCode,
-  Barcode,
-  RotateCcw,
-  Copy,
-  Check,
-  Layers,
-  FileText,
-  Palette,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Palette } from "lucide-react";
+import GeneratorWorkspace from "./GeneratorWorkspace";
 
 import QRCode from "qrcode";
 import JsBarcode from "jsbarcode";
@@ -431,6 +420,7 @@ function QRCodePreview({ value, size, margin, foreground }) {
 
   useEffect(() => {
     if (!value) return;
+    let cancelled = false;
     // Render at a generous resolution so the QR is always crisp.
     // The <img> tag below handles display sizing and always stays square.
     QRCode.toDataURL(value, {
@@ -439,8 +429,9 @@ function QRCodePreview({ value, size, margin, foreground }) {
       color: { dark: foreground, light: "#ffffff" },
       errorCorrectionLevel: "H",
     })
-      .then(setDataUrl)
+      .then((url) => { if (!cancelled) setDataUrl(url); })
       .catch(() => {});
+    return () => { cancelled = true; };
   }, [value, size, margin, foreground]);
 
   if (!dataUrl) return null;
@@ -776,7 +767,10 @@ function ColorControl({ label, value, onChange }) {
 export default function BarcodeQrGeneratorApp() {
   const [mode, setMode] = useState("bulk");
   const [bulkType, setBulkType] = useState("barcode");
-  const [value, setValue] = useState("");
+  const [singleBarcodeValue, setSingleBarcodeValue] = useState("");
+  const [singleQrValue, setSingleQrValue] = useState("");
+  const value = mode === "qr" ? singleQrValue : singleBarcodeValue;
+  const setValue = mode === "qr" ? setSingleQrValue : setSingleBarcodeValue;
   const [bulkBarcodeValues, setBulkBarcodeValues] = useState("");
   const [bulkQrValues, setBulkQrValues] = useState("");
   const bulkValues = bulkType === "qr" ? bulkQrValues : bulkBarcodeValues;
@@ -791,7 +785,6 @@ export default function BarcodeQrGeneratorApp() {
   const [showQrValue, setShowQrValue] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState("");
   const [error, setError] = useState("");
-  const [bulkErrors, setBulkErrors] = useState([]);
   const [copied, setCopied] = useState(false);
 
   const barcodeRef = useRef(null);
@@ -820,6 +813,18 @@ export default function BarcodeQrGeneratorApp() {
   const usingBulkExamples = enteredBulkItems.length === 0;
   const bulkItems = usingBulkExamples ? exampleBulkItems : enteredBulkItems;
   const bulkPlaceholder = exampleBulkItems.join("\n");
+  const bulkErrors = useMemo(() => {
+    if (mode !== "bulk") return [];
+    return bulkItems.filter((item) => {
+      try {
+        if (bulkType === "qr") QRCode.create(item, { errorCorrectionLevel: "H" });
+        else JsBarcode({}, item, { format: barcodeFormat });
+        return false;
+      } catch {
+        return true;
+      }
+    });
+  }, [mode, bulkItems, bulkType, barcodeFormat]);
   const fileBase = useMemo(
     () => safeFileName(`${mode}-${effectiveValue}`),
     [mode, effectiveValue]
@@ -885,19 +890,7 @@ export default function BarcodeQrGeneratorApp() {
     return () => {
       cancelled = true;
     };
-  }, [mode, effectiveValue, barcodeFormat, foreground, codeBg, size, margin]);
-
-  useEffect(() => {
-    if (mode !== "bulk") return;
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (!cancelled) setBulkErrors([]);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [mode, bulkValues, barcodeFormat, bulkType]);
+  }, [mode, effectiveValue, barcodeFormat, foreground, codeBg, size, margin, bulkValues, bulkType]);
 
   // Scroll behaviour: when mouse is OVER the preview, the preview scrolls;
   // when mouse is NOT over it, wheel events propagate naturally to the page.
@@ -944,12 +937,6 @@ export default function BarcodeQrGeneratorApp() {
   }, []);
 
   const reset = () => {
-    setMode("bulk");
-    setBulkType("barcode");
-    setValue("");
-    setBulkBarcodeValues("");
-    setBulkQrValues("");
-    setBarcodeFormat("CODE128");
     setForeground("#111827");
     setBackground("transparent");
     setSizes({ ...defaultSizes });
@@ -958,15 +945,18 @@ export default function BarcodeQrGeneratorApp() {
     setShowBulkValue(true);
     setShowQrValue(false);
     setError("");
-    setBulkErrors([]);
   };
 
   const copyValue = async () => {
-    await navigator.clipboard.writeText(
-      mode === "bulk" ? bulkItems.join("\n") : effectiveValue
-    );
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1200);
+    try {
+      await navigator.clipboard.writeText(
+        mode === "bulk" ? bulkItems.join("\n") : effectiveValue
+      );
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1200);
+    } catch {
+      setError("Clipboard access is unavailable. Select your text to copy it manually.");
+    }
   };
 
   const downloadPng = async () => {
@@ -1281,808 +1271,19 @@ export default function BarcodeQrGeneratorApp() {
     }
   };
 
-  const addBulkError = (invalidValue) => {
-    setBulkErrors((prev) =>
-      prev.includes(invalidValue) ? prev : [...prev, invalidValue]
-    );
-  };
-
   return (
-    <main className="soft-texture relative h-[100dvh] overflow-hidden bg-[var(--app-bg)] font-sans text-[var(--app-text)] transition-colors duration-300">
-      <style jsx global>{`
-        /* ── Design tokens ─────────────────────────────────────────────── */
-        :root {
-          --app-bg: #eeeeeb;
-          --app-surface: #fbfaf6;
-          --app-surface-2: #f1efe8;
-          --app-panel: #fbfaf6;
-          --app-text: #171713;
-          --app-muted: #747168;
-          --app-border: #d5d1c5;
-          --app-accent: #f5c800;
-          --app-accent-soft: rgba(245, 200, 0, 0.16);
-          --preview-grid: rgba(23, 23, 19, 0.025);
-        }
-
-        @media (prefers-color-scheme: dark) {
-          :root {
-            --app-bg: #0d0d0c;
-            --app-surface: #161614;
-            --app-surface-2: #1e1e1b;
-            --app-panel: #161614;
-            --app-text: #f4f2eb;
-            --app-muted: #98958a;
-            --app-border: #32312c;
-            --app-accent: #ffd60a;
-            --app-accent-soft: rgba(255, 214, 10, 0.16);
-            --preview-grid: rgba(255, 255, 255, 0.02);
-          }
-        }
-
-        /* ── Base typography ───────────────────────────────────────────── */
-        html {
-          background: var(--app-bg);
-          font-family: Inter, ui-sans-serif, system-ui, -apple-system,
-            BlinkMacSystemFont, "Segoe UI", sans-serif;
-        }
-
-        body, button, input, textarea, select {
-          font-family: Inter, ui-sans-serif, system-ui, -apple-system,
-            BlinkMacSystemFont, "Segoe UI", sans-serif;
-        }
-
-        /* ── Range sliders ─────────────────────────────────────────────── */
-        input[type="range"] {
-          -webkit-appearance: none;
-          appearance: none;
-          width: 100%;
-          height: 6px;
-          border-radius: 3px;
-          background: var(--app-border);
-          outline: none;
-          cursor: pointer;
-        }
-        input[type="range"]::-webkit-slider-thumb {
-          -webkit-appearance: none;
-          appearance: none;
-          width: 18px;
-          height: 18px;
-          border-radius: 50%;
-          background: var(--app-accent);
-          border: 2.5px solid var(--app-bg);
-          box-shadow: 0 1px 6px rgba(0,0,0,0.22);
-          cursor: pointer;
-        }
-        input[type="range"]::-moz-range-thumb {
-          width: 18px;
-          height: 18px;
-          border-radius: 50%;
-          background: var(--app-accent);
-          border: 2.5px solid var(--app-bg);
-          box-shadow: 0 1px 6px rgba(0,0,0,0.22);
-          cursor: pointer;
-        }
-        input[type="range"]::-moz-range-track {
-          height: 6px;
-          border-radius: 3px;
-          background: var(--app-border);
-        }
-        input[type="range"]:focus::-webkit-slider-thumb {
-          box-shadow: 0 0 0 3px var(--app-accent-soft);
-        }
-
-        /* ── Checkboxes ─────────────────────────────────────────────────── */
-        input[type="checkbox"] {
-          -webkit-appearance: none;
-          appearance: none;
-          width: 18px;
-          height: 18px;
-          flex-shrink: 0;
-          border-radius: 5px;
-          border: 1.5px solid var(--app-border);
-          background: var(--app-surface);
-          cursor: pointer;
-          position: relative;
-          transition: background 0.15s, border-color 0.15s;
-        }
-        input[type="checkbox"]:checked {
-          background: var(--app-accent);
-          border-color: var(--app-accent);
-        }
-        input[type="checkbox"]:checked::after {
-          content: '';
-          position: absolute;
-          left: 4px;
-          top: 1px;
-          width: 6px;
-          height: 10px;
-          border: 2px solid #0b0b0b;
-          border-top: none;
-          border-left: none;
-          transform: rotate(45deg);
-        }
-
-        .glass-card {
-          background: var(--app-surface);
-          border: 1px solid var(--app-border);
-          box-shadow:
-            0 1px 0 rgba(255, 255, 255, 0.6) inset,
-            0 8px 24px rgba(32, 29, 18, 0.07);
-        }
-
-        @media (prefers-color-scheme: dark) {
-          .glass-card {
-            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
-          }
-        }
-
-        .glass-inner {
-          background-color: var(--app-surface-2);
-          background-image:
-            linear-gradient(var(--preview-grid) 1px, transparent 1px),
-            linear-gradient(90deg, var(--preview-grid) 1px, transparent 1px);
-          background-size: 22px 22px;
-          border: 1px solid var(--app-border);
-        }
-
-        .soft-texture {
-          background-color: var(--app-bg);
-          background-image:
-            radial-gradient(circle at 12% 0%, rgba(245, 200, 0, 0.025), transparent 28%),
-            linear-gradient(rgba(23, 23, 19, 0.018) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(23, 23, 19, 0.018) 1px, transparent 1px);
-          background-size: auto, 32px 32px, 32px 32px;
-        }
-
-        @media (prefers-color-scheme: dark) {
-          .soft-texture {
-            background-image:
-              radial-gradient(circle at 12% 0%, rgba(255, 214, 10, 0.03), transparent 28%),
-              linear-gradient(rgba(255, 255, 255, 0.015) 1px, transparent 1px),
-              linear-gradient(90deg, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
-            background-size: auto, 32px 32px, 32px 32px;
-          }
-        }
-
-        /* ── Film-grain / noise overlay ────────────────────────────────── */
-        /*  Tiny SVG feTurbulence tiled across the whole viewport           */
-        .soft-texture::before {
-          content: "";
-          position: fixed;
-          inset: 0;
-          pointer-events: none;
-          z-index: 0;
-          opacity: 0.038;
-          background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.78' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='256' height='256' filter='url(%23n)'/%3E%3C/svg%3E");
-          background-size: 128px 128px;
-        }
-
-        @media (prefers-color-scheme: dark) {
-          .soft-texture::before { opacity: 0.055; }
-        }
-
-        .settings-scroll {
-          scrollbar-width: thin;
-          scrollbar-color: var(--app-border) transparent;
-        }
-
-        .data-dock textarea {
-          min-height: 82px;
-          max-height: 104px;
-        }
-
-        .bulk-grid {
-          grid-template-columns: repeat(var(--bulk-columns), minmax(0, 1fr));
-        }
-
-        @media (max-height: 700px) and (max-width: 1023px) {
-          .data-dock {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 8px;
-          }
-
-          .data-dock > :first-child,
-          .data-dock > :last-child {
-            grid-column: 1 / -1;
-          }
-
-          .data-dock textarea {
-            min-height: 68px;
-            max-height: 68px;
-          }
-        }
-      `}</style>
-
-      <section className="relative mx-auto flex h-[100dvh] w-full max-w-[1920px] flex-col overflow-hidden p-2 sm:p-3 lg:p-4">
-        <header className="glass-card relative z-10 mb-2 flex h-14 shrink-0 items-center justify-between rounded-2xl px-3 sm:mb-3 sm:h-16 sm:px-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#11110f] text-white ring-1 ring-black/10 dark:bg-[#ffd60a] dark:text-[#11110f]">
-              <svg
-                width="26"
-                height="26"
-                viewBox="0 0 32 32"
-                fill="none"
-                aria-hidden="true"
-              >
-                <rect x="3" y="6" width="3" height="20" rx="1" fill="currentColor" />
-                <rect x="8" y="6" width="1.8" height="20" rx="0.9" fill="currentColor" />
-                <rect x="12" y="6" width="4" height="20" rx="1" fill="currentColor" />
-                <rect x="18" y="6" width="2" height="20" rx="1" fill="currentColor" />
-                <rect x="23" y="6" width="6" height="20" rx="1" fill="var(--app-accent)" />
-              </svg>
-            </div>
-            <div className="min-w-0">
-              <h1 className="flex items-baseline gap-2">
-                <span className="text-base font-black tracking-[-0.03em] sm:text-lg">BarData</span>
-                <span className="hidden text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--app-muted)] sm:inline">
-                  Free QR &amp; barcode generator
-                </span>
-              </h1>
-              <p className="truncate text-[10px] font-medium text-[var(--app-muted)] sm:text-xs">
-                Your data stays in this browser
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <div className="hidden items-center gap-2 rounded-full border border-[var(--app-border)] bg-[var(--app-surface-2)] px-3 py-1.5 text-[11px] font-bold text-[var(--app-muted)] md:flex">
-              <span className="size-1.5 rounded-full bg-emerald-500" />
-              Ready to export
-            </div>
-            <a
-              href="https://tcfella.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded-lg px-2 py-1.5 text-xs font-bold text-[var(--app-muted)] transition hover:bg-[var(--app-surface-2)] hover:text-[var(--app-text)]"
-            >
-              tcfella.com
-            </a>
-          </div>
-        </header>
-
-        <div className="relative z-10 grid min-h-0 flex-1 grid-rows-[minmax(250px,1.05fr)_minmax(180px,0.95fr)] gap-2 sm:gap-3 lg:grid-cols-[minmax(360px,0.72fr)_minmax(0,1.28fr)] lg:grid-rows-[minmax(0,1fr)]">
-          <div className="min-h-0 min-w-0">
-            <Card className="glass-card h-full overflow-hidden rounded-2xl py-0 sm:rounded-3xl">
-              <CardContent className="flex h-full min-h-0 flex-col p-3 sm:p-4 lg:p-5">
-                <div className="flex h-full min-h-0 flex-col gap-3">
-                  <div className="data-dock shrink-0 space-y-3">
-                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-2)] p-1">
-                    <button
-                      onClick={() => setMode("qr")}
-                      className={`flex items-center justify-center gap-2 rounded-lg px-2 py-2 text-xs font-bold transition sm:px-3 sm:text-sm ${
-                        mode === "qr"
-                          ? "bg-[var(--app-accent)] text-[#17150d] shadow-sm"
-                          : "text-[var(--app-muted)] hover:bg-[var(--app-surface)]"
-                      }`}
-                    >
-                      <QrCode size={18} /> QR
-                    </button>
-
-                    <button
-                      onClick={() => setMode("barcode")}
-                      className={`flex items-center justify-center gap-2 rounded-lg px-2 py-2 text-xs font-bold transition sm:px-3 sm:text-sm ${
-                        mode === "barcode"
-                          ? "bg-[var(--app-accent)] text-[#17150d] shadow-sm"
-                          : "text-[var(--app-muted)] hover:bg-[var(--app-surface)]"
-                      }`}
-                    >
-                      <Barcode size={18} /> Single
-                    </button>
-
-                    <button
-                      onClick={() => setMode("bulk")}
-                      className={`flex items-center justify-center gap-2 rounded-lg px-2 py-2 text-xs font-bold transition sm:px-3 sm:text-sm ${
-                        mode === "bulk"
-                          ? "bg-[var(--app-accent)] text-[#17150d] shadow-sm"
-                          : "text-[var(--app-muted)] hover:bg-[var(--app-surface)]"
-                      }`}
-                    >
-                      <Layers size={18} /> Bulk
-                    </button>
-                  </div>
-
-                  {mode === "bulk" && (
-                    <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-2)] p-1">
-                      <button
-                        onClick={() => setBulkType("barcode")}
-                        className={`flex items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                          bulkType === "barcode"
-                          ? "bg-[var(--app-accent)] text-[#17150d] shadow-sm"
-                            : "text-[var(--app-muted)] hover:bg-[var(--app-surface)]"
-                        }`}
-                      >
-                        <Barcode size={15} /> Barcode
-                      </button>
-                      <button
-                        onClick={() => setBulkType("qr")}
-                        className={`flex items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                          bulkType === "qr"
-                          ? "bg-[var(--app-accent)] text-[#17150d] shadow-sm"
-                            : "text-[var(--app-muted)] hover:bg-[var(--app-surface)]"
-                        }`}
-                      >
-                        <QrCode size={15} /> QR Code
-                      </button>
-                    </div>
-                  )}
-
-                  {mode === "qr" && (
-                    <div className="space-y-2">
-                      <label className="text-sm font-bold text-[var(--app-text)]">
-                        Quick QR preset
-                      </label>
-                      <select
-                        onChange={(e) => setValue(e.target.value)}
-                        className="w-full rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-sm text-[var(--app-text)] outline-none focus:border-[var(--app-accent)]"
-                        defaultValue=""
-                      >
-                        <option value="" disabled>
-                          Choose a preset
-                        </option>
-                        {qrPresets.map((preset) => (
-                          <option key={preset.label} value={preset.value}>
-                            {preset.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  {(mode === "barcode" || (mode === "bulk" && bulkType === "barcode")) && (
-                    <div className="space-y-2">
-                      <label className="text-sm font-bold text-[var(--app-text)]">
-                        Barcode format
-                      </label>
-                      <select
-                        value={barcodeFormat}
-                        onChange={(e) => setBarcodeFormat(e.target.value)}
-                        className="w-full rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-sm text-[var(--app-text)] outline-none focus:border-[var(--app-accent)]"
-                      >
-                        {barcodeFormats.map((format) => (
-                          <option key={format.value} value={format.value}>
-                            {format.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  {mode !== "bulk" ? (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-3">
-                        <label className="text-sm font-bold text-[var(--app-text)]">
-                          Data to encode
-                        </label>
-                        <button
-                          onClick={copyValue}
-                          className="inline-flex items-center gap-1 text-xs font-bold text-[var(--app-accent)]"
-                        >
-                          {copied ? <Check size={14} /> : <Copy size={14} />}
-                          {copied ? "Copied" : "Copy"}
-                        </button>
-                      </div>
-                      <textarea
-                        value={value}
-                        onChange={(e) => setValue(e.target.value)}
-                        rows={4}
-                        placeholder={singleExampleValue}
-                        className="w-full resize-none rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2.5 text-xs leading-5 text-[var(--app-text)] outline-none placeholder:text-[var(--app-muted)] focus:border-[var(--app-accent)]"
-                      />
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-3">
-                        <label className="text-sm font-bold text-[var(--app-text)]">
-                          {bulkType === "qr" ? "Bulk QR values" : "Bulk barcode values"}
-                        </label>
-                        <span className="text-xs font-medium text-[var(--app-muted)]">
-                          {usingBulkExamples
-                            ? `${bulkItems.length} examples`
-                            : `${bulkItems.length} item${bulkItems.length === 1 ? "" : "s"}`}
-                        </span>
-                      </div>
-                      <textarea
-                        value={bulkValues}
-                        onChange={(e) => setBulkValues(e.target.value)}
-                        rows={6}
-                        placeholder={bulkPlaceholder}
-                        className="w-full resize-none rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2.5 text-xs leading-5 text-[var(--app-text)] outline-none placeholder:text-[var(--app-muted)] focus:border-[var(--app-accent)]"
-                      />
-                      <p className="hidden text-xs leading-5 text-[var(--app-muted)] lg:block">
-                        {bulkType === "qr"
-                          ? "QR codes support URLs, plain text, email, phone, Wi-Fi strings, and more."
-                          : "For mixed letters/numbers, use CODE128. EAN-13, UPC, and ITF-14 require specific digit lengths."}
-                      </p>
-                    </div>
-                  )}
-                  </div>
-
-                  <div className="settings-scroll min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
-                    <div className="flex items-center justify-between border-b border-[var(--app-border)] pb-2">
-                      <div>
-                        <p className="text-xs font-black uppercase tracking-[0.14em] text-[var(--app-text)]">
-                          Customize
-                        </p>
-                        <p className="text-[10px] text-[var(--app-muted)]">
-                          Color, size, spacing, and sheet options
-                        </p>
-                      </div>
-                      <button
-                        onClick={reset}
-                        className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-bold text-[var(--app-muted)] transition hover:bg-[var(--app-surface-2)] hover:text-[var(--app-text)]"
-                      >
-                        <RotateCcw className="size-3.5" />
-                        Reset
-                      </button>
-                    </div>
-
-                  <div className="grid gap-3 md:grid-cols-2">
-                    <div className="space-y-2">
-                      <label className="text-sm font-bold text-[var(--app-text)]">
-                        Foreground
-                      </label>
-                      <ColorControl
-                        label="Foreground"
-                        value={foreground}
-                        onChange={setForeground}
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <label className="text-sm font-bold text-[var(--app-text)]">
-                          Background
-                        </label>
-                        <button
-                          onClick={() =>
-                            setBackground(
-                              background === "transparent" ? "#ffffff" : "transparent"
-                            )
-                          }
-                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
-                            background === "transparent"
-                              ? "bg-[var(--app-accent-soft)] text-[var(--app-text)] ring-1 ring-[var(--app-accent)]/40"
-                              : "border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-muted)] hover:text-[var(--app-text)]"
-                          }`}
-                        >
-                          {/* checkerboard icon */}
-                          <span
-                            className="inline-block h-3 w-3 rounded-sm border border-current/20"
-                            style={{
-                              backgroundImage:
-                                "linear-gradient(45deg,#aaa 25%,transparent 25%),linear-gradient(-45deg,#aaa 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#aaa 75%),linear-gradient(-45deg,transparent 75%,#aaa 75%)",
-                              backgroundSize: "6px 6px",
-                              backgroundPosition: "0 0,0 3px,3px -3px,-3px 0",
-                            }}
-                          />
-                          None
-                        </button>
-                      </div>
-                      {background !== "transparent" && (
-                        <ColorControl
-                          label="Background"
-                          value={background}
-                          onChange={setBackground}
-                        />
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid gap-3 md:grid-cols-2">
-                    <div className="space-y-2">
-                      <label className="flex justify-between text-sm font-bold text-[var(--app-text)]">
-                        Size <span className="text-[var(--app-muted)]">{size}px</span>
-                      </label>
-                      <input
-                        type="range"
-                        min="220"
-                        max="620"
-                        value={size}
-                        onChange={(e) => setSize(e.target.value)}
-                        className="w-full"
-                        style={{ background: `linear-gradient(to right, var(--app-accent) ${((size-220)/(620-220)*100).toFixed(1)}%, var(--app-border) ${((size-220)/(620-220)*100).toFixed(1)}%)` }}
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="flex justify-between text-sm font-bold text-[var(--app-text)]">
-                        Margin <span className="text-[var(--app-muted)]">{margin}</span>
-                      </label>
-                      <input
-                        type="range"
-                        min="0"
-                        max="8"
-                        value={margin}
-                        onChange={(e) => setMargin(e.target.value)}
-                        className="w-full"
-                        style={{ background: `linear-gradient(to right, var(--app-accent) ${(margin/8*100).toFixed(1)}%, var(--app-border) ${(margin/8*100).toFixed(1)}%)` }}
-                      />
-                    </div>
-                  </div>
-
-                  {mode === "bulk" && (
-                    <div className="grid gap-3 md:grid-cols-2">
-                      <div className="space-y-2">
-                        <label className="flex justify-between text-sm font-bold text-[var(--app-text)]">
-                          Sheet columns{" "}
-                          <span className="text-[var(--app-muted)]">{columns}</span>
-                        </label>
-                        <input
-                          type="range"
-                          min="1"
-                          max="5"
-                          value={columns}
-                          onChange={(e) => setColumns(Number(e.target.value))}
-                          className="w-full"
-                          style={{ background: `linear-gradient(to right, var(--app-accent) ${((columns-1)/(5-1)*100).toFixed(1)}%, var(--app-border) ${((columns-1)/(5-1)*100).toFixed(1)}%)` }}
-                        />
-                      </div>
-
-                      {bulkType === "barcode" && (
-                        <label className="flex items-center gap-3 rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] px-4 py-3 text-sm font-medium text-[var(--app-text)]">
-                          <input
-                            type="checkbox"
-                            checked={showBulkValue}
-                            onChange={(e) => setShowBulkValue(e.target.checked)}
-                            className=""
-                          />
-                          Show value below barcode
-                        </label>
-                      )}
-                      {bulkType === "qr" && (
-                        <label className="flex items-center gap-3 rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] px-4 py-3 text-sm font-medium text-[var(--app-text)]">
-                          <input
-                            type="checkbox"
-                            checked={showQrValue}
-                            onChange={(e) => setShowQrValue(e.target.checked)}
-                            className=""
-                          />
-                          Show value below QR code
-                        </label>
-                      )}
-                    </div>
-                  )}
-
-                  {error && (
-                    <p className="rounded-2xl bg-rose-500/15 px-4 py-3 text-sm text-rose-500">
-                      {error}
-                    </p>
-                  )}
-
-                  {mode === "bulk" && bulkErrors.length > 0 && (
-                    <p className="rounded-2xl bg-rose-500/15 px-4 py-3 text-sm text-rose-500">
-                      Some values are invalid for {barcodeFormat}:{" "}
-                      {bulkErrors.slice(0, 4).join(", ")}
-                      {bulkErrors.length > 4 ? "..." : ""}
-                    </p>
-                  )}
-
-                  <section
-                    aria-labelledby="about-bardata"
-                    className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface-2)] p-3 text-[11px] leading-5 text-[var(--app-muted)]"
-                  >
-                    <h2
-                      id="about-bardata"
-                      className="text-xs font-black text-[var(--app-text)]"
-                    >
-                      Free online QR code and barcode generator
-                    </h2>
-                    <p className="mt-1">
-                      Create single codes or bulk printable sheets directly in
-                      your browser. Customize size, margin, foreground, and
-                      background, then download PNG, SVG, or print-ready PDF
-                      files without an account.
-                    </p>
-
-                    <details className="mt-2 border-t border-[var(--app-border)] pt-2">
-                      <summary className="cursor-pointer font-bold text-[var(--app-text)]">
-                        How to generate codes
-                      </summary>
-                      <p className="mt-1">
-                        Choose QR, Single, or Bulk. Enter one value for a single
-                        code, or put one value on each line for a bulk sheet.
-                        The live preview updates as you type, and exports use
-                        the same values and settings shown on screen.
-                      </p>
-                    </details>
-
-                    <details className="mt-2 border-t border-[var(--app-border)] pt-2">
-                      <summary className="cursor-pointer font-bold text-[var(--app-text)]">
-                        Supported barcode formats
-                      </summary>
-                      <p className="mt-1">
-                        Use Code 128 for general text, SKUs, inventory, and
-                        shipping labels. BarData also supports EAN-13, UPC-A,
-                        Code 39, ITF-14, and MSI for retail, warehouse, and
-                        packaging workflows.
-                      </p>
-                    </details>
-
-                    <details className="mt-2 border-t border-[var(--app-border)] pt-2">
-                      <summary className="cursor-pointer font-bold text-[var(--app-text)]">
-                        Private by design
-                      </summary>
-                      <p className="mt-1">
-                        Code generation happens locally in your browser. The
-                        values you enter are not uploaded to a BarData server.
-                        The project is available on{` `}
-                        <a
-                          href="https://github.com/heroutbs99/bardata"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="font-bold text-[var(--app-text)] underline underline-offset-2"
-                        >
-                          GitHub
-                        </a>
-                        .
-                      </p>
-                    </details>
-                  </section>
-
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          <div className="min-h-0 min-w-0">
-            <Card className="glass-card flex h-full flex-col overflow-hidden rounded-2xl py-0 sm:rounded-3xl">
-              <CardContent className="flex h-full min-h-0 flex-col gap-2 p-3 sm:gap-3 sm:p-4 lg:p-5">
-                <div className="flex shrink-0 items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="size-2 shrink-0 rounded-full bg-[var(--app-accent)] shadow-[0_0_0_4px_var(--app-accent-soft)]" />
-                      <h2 className="text-sm font-black tracking-[-0.02em] text-[var(--app-text)] sm:text-base">
-                        Live preview
-                      </h2>
-                      <span className="hidden truncate text-[11px] font-semibold text-[var(--app-muted)] sm:inline">
-                        {mode === "bulk"
-                          ? `${bulkItems.length} ${bulkType === "qr" ? "QR codes" : "barcodes"} · ${columns} columns${usingBulkExamples ? " · examples" : ""}`
-                          : mode === "qr"
-                            ? `QR code${value.trim() ? "" : " · example"}`
-                            : `${barcodeFormat}${value.trim() ? "" : " · example"}`}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <Button
-                      onClick={downloadPng}
-                      size="sm"
-                      className="h-8 rounded-lg bg-[var(--app-accent)] px-2.5 text-xs font-black text-[#17150d] hover:bg-[var(--app-accent)]/80"
-                    >
-                      <Download className="size-3.5" />
-                      PNG
-                    </Button>
-                    <Button
-                      onClick={downloadSvg}
-                      size="sm"
-                      variant="outline"
-                      className="h-8 rounded-lg border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 text-xs font-black text-[var(--app-text)]"
-                    >
-                      SVG
-                    </Button>
-                    {mode === "bulk" && (
-                      <Button
-                        onClick={downloadBulkPdf}
-                        size="sm"
-                        variant="outline"
-                        className="h-8 rounded-lg border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 text-xs font-black text-[var(--app-text)]"
-                      >
-                        <FileText className="size-3.5" />
-                        PDF
-                      </Button>
-                    )}
-                  </div>
-                </div>
-
-                <div
-                  ref={previewContainerRef}
-                  className="glass-inner flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto rounded-xl p-2 sm:rounded-2xl sm:p-3 lg:p-4"
-                >
-                  {mode !== "bulk" ? (
-                    <div
-                      ref={previewRef}
-                      className={`flex min-h-0 w-full flex-1 items-center justify-center rounded-lg p-3 sm:rounded-xl sm:p-5 ${
-                        background === "transparent" ? "shadow-none" : "shadow-sm"
-                      }`}
-                      style={{ backgroundColor: background }}
-                    >
-                      {mode === "qr" ? (
-                        qrDataUrl ? (
-                          <img
-                            src={qrDataUrl}
-                            alt="Generated QR code"
-                            className="h-auto max-h-full w-auto max-w-full object-contain"
-                          />
-                        ) : (
-                          <div className="text-center text-slate-500">
-                            QR preview will appear here
-                          </div>
-                        )
-                      ) : (
-                        <div className="w-full max-w-[720px]">
-                          <svg ref={barcodeRef} className="h-auto w-full max-w-full" />
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div
-                      ref={bulkSheetRef}
-                      className={`mx-auto w-full max-w-[1200px] rounded-lg p-2 sm:rounded-xl sm:p-4 ${
-                        background === "transparent" ? "shadow-none" : "shadow-sm"
-                      }`}
-                      style={{ backgroundColor: background }}
-                    >
-                      {bulkItems.length ? (
-                        <div
-                          className="bulk-grid grid gap-4 md:gap-5"
-                          style={{ "--bulk-columns": columns }}
-                        >
-                          {bulkItems.map((item, index) => (
-                            bulkType === "qr" ? (
-                              <div
-                                key={`${item}-${index}`}
-                                className={`flex flex-col items-center justify-center gap-2 rounded-2xl border p-3 ${
-                                  background === "transparent"
-                                    ? "border-transparent bg-transparent"
-                                    : "border-[var(--app-border)] bg-[var(--app-surface)]"
-                                }`}
-                              >
-                                {/* wrapper keeps the QR square regardless of container width */}
-                                <div className="aspect-square w-full">
-                                  <QRCodePreview
-                                    value={item}
-                                    size={size}
-                                    margin={margin}
-                                    foreground={foreground}
-                                  />
-                                </div>
-                                {showQrValue && (
-                                  <p className="w-full truncate text-center text-[11px] font-semibold text-slate-500">
-                                    {item}
-                                  </p>
-                                )}
-                              </div>
-                            ) : (
-                              <div
-                                key={`${item}-${index}`}
-                                className={`flex flex-col items-center justify-center rounded-2xl border px-4 py-3 ${
-                                  background === "transparent"
-                                    ? "border-transparent bg-transparent"
-                                    : "border-[var(--app-border)] bg-[var(--app-surface)]"
-                                }`}
-                                style={{ minHeight: Math.max(110, size * 0.42) + 36 + "px" }}
-                              >
-                                <BarcodePreview
-                                  value={item}
-                                  format={barcodeFormat}
-                                  foreground={foreground}
-                                  background="#ffffff"
-                                  size={size}
-                                  margin={margin}
-                                  showValue={showBulkValue}
-                                  onError={addBulkError}
-                                />
-                              </div>
-                            )
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="flex min-h-[420px] items-center justify-center text-center text-slate-500">
-                          Paste one barcode value per line to generate a bulk sheet.
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      </section>
-
-    </main>
+    <GeneratorWorkspace
+      {...{
+        mode, setMode, bulkType, setBulkType, value, setValue, bulkValues,
+        setBulkValues, barcodeFormat, setBarcodeFormat, foreground, setForeground,
+        background, setBackground, size, setSize, margin, setMargin, columns,
+        setColumns, showBulkValue, setShowBulkValue, showQrValue, setShowQrValue,
+        qrDataUrl, error, bulkErrors, copied, barcodeRef, previewRef,
+        bulkSheetRef, previewContainerRef, singleExampleValue, effectiveValue,
+        usingBulkExamples, bulkItems, bulkPlaceholder, reset, copyValue,
+        downloadPng, downloadSvg, downloadBulkPdf, barcodeFormats, qrPresets,
+        ColorControl, BarcodePreview, QRCodePreview,
+      }}
+    />
   );
 }
