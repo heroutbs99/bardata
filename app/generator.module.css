@@ -47,6 +47,9 @@
 .toolRail > button.activeTool { background: var(--app-accent); color: #171713; border-color: #d8b408; box-shadow: 0 3px 6px #9e79001a; }
 .railBottom { margin-top: auto; display: flex; align-items: center; flex-direction: column; gap: 7px; color: var(--app-muted); font-size: 8px; }
 .railDot { width: 5px; height: 5px; background: #9c997f; border-radius: 50%; }
+.aboutLink { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; min-height: 60px; width: 64px; border-radius: 8px; font-size: 12px; font-weight: 600; text-decoration: none; }
+.aboutLink:hover, .aboutLink[aria-current="page"] { background: var(--app-accent-soft); color: var(--app-text); }
+.railFree { display: flex; align-items: center; gap: 5px; }
 .workspace { min-width: 0; flex: 1; padding: 0 26px; display: flex; flex-direction: column; }
 .workspaceHeading { min-height: 112px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
 .eyebrow { margin: 0 0 8px; color: var(--app-muted); font-size: 8px; font-weight: 650; letter-spacing: 1.5px; }
@@ -132,6 +135,10 @@
 .scanTip > svg { flex-shrink: 0; margin-top: 2px; color: #9e9370; }
 .scanTip p { font-size: 9px; line-height: 1.8; color: var(--app-muted); }
 .scanTip strong { display: block; color: var(--app-text); font-weight: 550; }
+.generatorIntro { border-top: 1px solid var(--app-border); padding: 18px 0 22px; }
+.generatorIntro h3 { font-size: 14px; font-weight: 650; }
+.generatorIntro p { margin-top: 10px; color: var(--app-muted); font-size: 14px; line-height: 1.75; }
+.generatorIntro a { display: inline-flex; align-items: center; gap: 4px; margin-top: 14px; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 .editorPrivacy { display: flex; justify-content: center; align-items: center; gap: 6px; min-height: 37px; padding: 8px 10px; border-top: 1px solid var(--app-border); background: var(--app-surface-2); color: var(--app-muted); font-size: 8px; flex-shrink: 0; }
 .previewPanel { min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--app-border); border-radius: 13px; overflow: hidden; background: var(--app-surface); }
 .previewHeading { min-height: 57px; padding: 0 22px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--app-border); gap: 10px; }
@@ -186,7 +193,7 @@
 @keyframes spin { to { transform: rotate(360deg); } }
 .footer { min-height: 43px; padding: 8px 1px; display: flex; align-items: center; justify-content: space-between; gap: 15px; flex-shrink: 0; color: var(--app-muted); font-size: 8px; }
 .footer > div { display: flex; gap: 18px; align-items: center; }
-.footer button { display: inline-flex; gap: 5px; align-items: center; }
+.footer button, .footer a { display: inline-flex; gap: 5px; align-items: center; }
 .helpDialog { width: min(560px, calc(100vw - 32px)); max-height: min(800px, 88dvh); margin: auto; background: var(--app-surface); color: var(--app-text); border: 1px solid var(--app-border); border-radius: 16px; overflow-y: auto; box-shadow: 0 25px 80px #17171333; }
 .helpDialog::backdrop { background: #17171377; backdrop-filter: blur(3px); }
 .dialogContent { padding: 30px; }
@@ -264,11 +271,14 @@
   .makerLink { display: none; }
   .appBody { height: calc(100% - 57px); flex-direction: column; }
   .toolRail { width: auto; height: 48px; padding: 6px 14px; flex-direction: row; gap: 8px; border-right: 0; border-bottom: 1px solid var(--app-border); }
-  .railLabel { margin: 0 8px 0 0; }
+  .railLabel { display: none; }
   .toolRail > button { width: auto; min-height: 32px; flex-direction: row; gap: 6px; padding: 0 11px; border-radius: 5px; }
   .toolRail > button > svg { width: 17px; height: 17px; }
   .toolRail > button > span { font-size: 10px; }
   .railBottom { margin: 0 0 0 auto; flex-direction: row; gap: 5px; }
+  .aboutLink { width: auto; min-height: 32px; flex-direction: row; gap: 5px; padding: 0 5px; }
+  .aboutLink svg { width: 15px; height: 15px; }
+  .railFree { display: none; }
   .workspace { min-height: 0; padding: 0 12px; }
   .workspaceHeading { min-height: 62px; }
   .workspaceHeading .eyebrow { display: none; }

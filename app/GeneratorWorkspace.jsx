@@ -9,23 +9,10 @@ import {
   ArrowDownToLine, ArrowUpRight, Barcode, Check, ChevronDown, CircleHelp,
   Copy, FileImage, FileText, Layers, LockKeyhole, Maximize2, Minus, Plus,
   QrCode, RotateCcw, ScanLine, ShieldCheck, SlidersHorizontal, X,
-  AlertCircle, LoaderCircle, Sparkles,
+  AlertCircle, LoaderCircle, Sparkles, Info,
 } from "lucide-react";
+import BrandMark from "./BrandMark";
 import styles from "./generator.module.css";
-
-function BrandMark() {
-  return (
-    <span className={styles.brandMark}>
-      <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-        <rect x="3" y="6" width="3" height="20" rx="1" fill="currentColor" />
-        <rect x="8" y="6" width="1.8" height="20" rx="0.9" fill="currentColor" />
-        <rect x="12" y="6" width="4" height="20" rx="1" fill="currentColor" />
-        <rect x="18" y="6" width="2" height="20" rx="1" fill="currentColor" />
-        <rect x="23" y="6" width="6" height="20" rx="1" fill="var(--app-accent)" />
-      </svg>
-    </span>
-  );
-}
 
 function RangeField({ label, value, min, max, onChange, unit = "" }) {
   return (
@@ -103,7 +90,7 @@ export default function GeneratorWorkspace({
           <BrandMark /><span>BarData</span>
         </Link>
         <span className={styles.headerDivider} />
-        <span className={styles.productName}>The code studio</span>
+        <span className={styles.productName}>Barcode &amp; QR code studio</span>
         <div className={styles.headerRight}>
           <span className={styles.privacyBadge}><LockKeyhole size={13} /> Your data stays yours</span>
           <button className={styles.textButton} onClick={() => helpRef.current?.showModal()}><CircleHelp size={15} /> Quick guide</button>
@@ -120,13 +107,16 @@ export default function GeneratorWorkspace({
           <button onClick={() => selectType("qr")} aria-pressed={isQr} className={isQr ? styles.activeTool : ""}>
             <QrCode size={23} strokeWidth={1.6} /><span>QR code</span>
           </button>
-          <div className={styles.railBottom}><span className={styles.railDot} /><span>Always free</span></div>
+          <div className={styles.railBottom}>
+            <Link href="/about" className={styles.aboutLink}><Info size={20} strokeWidth={1.6} /><span>About us</span></Link>
+            <span className={styles.railFree}><span className={styles.railDot} />Always free</span>
+          </div>
         </nav>
 
         <div className={styles.workspace}>
           <div className={styles.workspaceHeading}>
-            <div><p className={styles.eyebrow}>LESS FRICTION. MORE CREATING.</p><h1>Good things start with <span>your data.</span></h1></div>
-            <div className={styles.workspaceNote}><ScanLine size={19} /><span>Free QR code &amp; barcode generator<br /><strong>Create. Customize. Download.</strong></span></div>
+            <div><p className={styles.eyebrow}>CREATE ONLINE. DOWNLOAD. PRINT.</p><h1>Free barcode &amp; <span>QR code generator</span></h1></div>
+            <div className={styles.workspaceNote}><ScanLine size={19} /><span>Barcodes for inventory, labels &amp; print.<br /><strong>QR codes for links, Wi-Fi &amp; more.</strong></span></div>
           </div>
 
           <div className={styles.workbench} data-customize={mobileCustomize}>
@@ -187,13 +177,19 @@ export default function GeneratorWorkspace({
                   <label className={styles.toggleRow}><span>Show values below codes</span><input type="checkbox" checked={isQr ? showQrValue : showBulkValue} onChange={(event) => isQr ? setShowQrValue(event.target.checked) : setShowBulkValue(event.target.checked)} /><i aria-hidden="true" /></label>
                 </div>}
                 <div className={styles.scanTip}><ScanLine size={17} /><p><strong>A little space makes a difference.</strong>Keep a clear margin and a dark code on a light background for easier scanning.</p></div>
+                <section className={styles.generatorIntro} aria-labelledby="barcode-uses">
+                  <h3 id="barcode-uses">Barcodes for everyday work</h3>
+                  <p>Generate barcodes for inventory, product labels, and shipping cartons. Choose Code 128 for SKUs, or EAN-13 and UPC-A for existing retail product numbers.</p>
+                  <p>Need a full sheet? Paste one value per line to create bulk barcodes or QR codes. Download PNG images, scalable SVG artwork, or printable bulk PDF sheets, without an account.</p>
+                  <Link href="/about#using-bardata">Explore barcode formats &amp; uses <ArrowUpRight size={13} /></Link>
+                </section>
               </div>
               <div className={styles.editorPrivacy}><ShieldCheck size={13} /> Generated in your browser. No account needed.</div>
             </section>
 
             <section className={styles.previewPanel} aria-label="Code preview and downloads">
               <div className={styles.previewHeading}>
-                <div><span className={styles.liveDot} /><h2>Live preview</h2><span className={styles.previewBadge}>{isExample ? "EXAMPLE" : "YOUR DESIGN"}</span></div>
+                <div><span className={styles.liveDot} /><h2>{isQr ? "QR code preview" : "Barcode preview"}</h2><span className={styles.previewBadge}>{isExample ? "EXAMPLE" : "YOUR DESIGN"}</span></div>
                 <div className={styles.zoomControls} role="group" aria-label="Preview zoom"><button aria-label="Zoom out" disabled={zoom <= 60} onClick={() => setZoom(Math.max(60, zoom - 20))}><Minus size={13} /></button><button onClick={() => setZoom(100)} title="Reset preview zoom">{zoom}%</button><button aria-label="Zoom in" disabled={zoom >= 160} onClick={() => setZoom(Math.min(160, zoom + 20))}><Plus size={13} /></button></div>
               </div>
               <div className={styles.canvasInfo}><span>{isBulk ? "LABEL SHEET" : "SINGLE CODE"}<i />{isQr ? "QR CODE" : barcodeFormat}</span><span>{isBulk ? `${codeCount} codes / ${columns} columns` : `${size} px`}</span></div>
@@ -216,12 +212,12 @@ export default function GeneratorWorkspace({
 
               <div className={styles.previewStatus} aria-live="polite">{hasErrors ? <span className={styles.errorStatus} role="alert"><AlertCircle size={14} />{errorMessage}</span> : <><span><Check size={13} />{isExample ? "Previewing example data" : `${codeCount} ${typeName}${codeCount === 1 ? "" : "s"} ready`}</span><span>Scan to test before printing</span></>}</div>
               <div className={styles.exportBar}>
-                <div className={styles.exportHeading}><span className={styles.step}>03</span><div><h2>Take it with you</h2><p>{selectedFormat === "svg" ? "Vector artwork. Scales beautifully." : selectedFormat === "pdf" ? "A4 sheets. Ready for your printer." : "High-quality image. Ready to share."}</p></div></div>
+                <div className={styles.exportHeading}><span className={styles.step}>03</span><div><h2>{isQr ? "Download QR codes" : "Download barcodes"}</h2><p>{selectedFormat === "svg" ? "Vector artwork. Scales beautifully." : selectedFormat === "pdf" ? "A4 sheets. Ready for your printer." : "High-quality image. Ready to share."}</p></div></div>
                 <div className={styles.exportActions}><div className={styles.exportFormats} role="group" aria-label="Download format">{["png", "svg", ...(isBulk ? ["pdf"] : [])].map((format) => <button key={format} aria-pressed={selectedFormat === format} onClick={() => setExportFormat(format)} disabled={exporting}>{format.toUpperCase()}</button>)}</div><button className={styles.downloadButton} onClick={handleDownload} disabled={hasErrors || exporting}>{exporting ? <LoaderCircle size={16} className={styles.spinner} /> : <ArrowDownToLine size={16} />}<span>{exporting ? "Preparing…" : `Download ${selectedFormat.toUpperCase()}`}</span></button></div>
               </div>
             </section>
           </div>
-          <footer className={styles.footer}><span>Small codes. Endless possibilities.</span><div><span>Free to create. Free to keep.</span><button onClick={() => helpRef.current?.showModal()}>About BarData <ArrowUpRight size={12} /></button></div></footer>
+          <footer className={styles.footer}><span>Free barcodes &amp; QR codes. Made by tcfella.</span><div><span>Free to create. Free to keep.</span><Link href="/about">About us <ArrowUpRight size={12} /></Link></div></footer>
         </div>
       </div>
 
