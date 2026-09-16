@@ -892,50 +892,6 @@ export default function BarcodeQrGeneratorApp() {
     };
   }, [mode, effectiveValue, barcodeFormat, foreground, codeBg, size, margin, bulkValues, bulkType]);
 
-  // Scroll behaviour: when mouse is OVER the preview, the preview scrolls;
-  // when mouse is NOT over it, wheel events propagate naturally to the page.
-  useEffect(() => {
-    const container = previewContainerRef.current;
-    if (!container) return;
-
-    let over = false;
-    const onEnter = () => { over = true; };
-    const onLeave = () => { over = false; };
-
-    const onWheel = (e) => {
-      if (!over) return; // mouse not over preview — let the page handle it
-
-      const { scrollTop, scrollHeight, clientHeight } = container;
-      const canScrollUp   = scrollTop > 0;
-      const canScrollDown = scrollTop + clientHeight < scrollHeight - 1;
-
-      if ((e.deltaY < 0 && !canScrollUp) || (e.deltaY > 0 && !canScrollDown)) {
-        // Preview is at its scroll limit — let the event bubble to the page
-        return;
-      }
-
-      // Preview still has room to scroll — consume the event
-      e.preventDefault();
-      const px =
-        e.deltaMode === 1
-          ? e.deltaY * 20
-          : e.deltaMode === 2
-            ? e.deltaY * clientHeight
-            : e.deltaY;
-      container.scrollTop += px;
-    };
-
-    container.addEventListener('mouseenter', onEnter);
-    container.addEventListener('mouseleave', onLeave);
-    container.addEventListener('wheel', onWheel, { passive: false });
-
-    return () => {
-      container.removeEventListener('mouseenter', onEnter);
-      container.removeEventListener('mouseleave', onLeave);
-      container.removeEventListener('wheel', onWheel);
-    };
-  }, []);
-
   const reset = () => {
     setForeground("#111827");
     setBackground("transparent");

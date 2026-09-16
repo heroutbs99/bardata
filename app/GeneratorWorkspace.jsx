@@ -83,7 +83,7 @@ export default function GeneratorWorkspace({
     : "");
 
   return (
-    <main className={styles.studio}>
+    <main className={`${styles.studio} ${styles.generatorLayout}`}>
       <a href="#code-content" className={styles.skipLink}>Skip to generator</a>
       <header className={styles.header}>
         <Link className={styles.brand} href="/" aria-label="BarData home">
@@ -157,7 +157,7 @@ export default function GeneratorWorkspace({
               </div>
 
               <div className={styles.customizeHeading}><span className={styles.step}>02</span><h2>Make it yours</h2><button className={styles.mobileCustomize} aria-expanded={mobileCustomize} aria-controls="appearance-settings" onClick={() => setMobileCustomize(!mobileCustomize)}>{mobileCustomize ? "Done" : "Customize"}<ChevronDown size={13} /></button><button onClick={reset} className={styles.textButton} title="Reset appearance; keep your content"><RotateCcw size={12} /> Reset style</button></div>
-              <div className={styles.settingsScroll} id="appearance-settings">
+              <div className={styles.settingsScroll} id="appearance-settings" role="region" aria-label="Design settings" tabIndex={0}>
                 <div className={styles.settingGroup}>
                   <div className={styles.settingTitle}><SlidersHorizontal size={14} /><h3>Color &amp; canvas</h3></div>
                   <div className={styles.colorFields}>
@@ -194,7 +194,7 @@ export default function GeneratorWorkspace({
               </div>
               <div className={styles.canvasInfo}><span>{isBulk ? "LABEL SHEET" : "SINGLE CODE"}<i />{isQr ? "QR CODE" : barcodeFormat}</span><span>{isBulk ? `${codeCount} codes / ${columns} columns` : `${size} px`}</span></div>
 
-              <div className={styles.previewCanvas} ref={previewContainerRef} data-plain={background === "transparent"}>
+              <div className={styles.previewCanvas} ref={previewContainerRef} data-plain={background === "transparent"} data-single={!isBulk} role="region" aria-label="Scrollable code preview" tabIndex={0}>
                 <div className={styles.previewPaper} style={{ "--zoom": zoom / 100, backgroundColor: background === "transparent" ? "#ffffff" : background }}>
                   <div className={styles.paperHeading}><span><Barcode size={15} /> BarData</span><span>{isBulk ? "YOUR CODE COLLECTION" : "MADE TO CONNECT"}</span></div>
                   {isBulk ? (
@@ -204,7 +204,7 @@ export default function GeneratorWorkspace({
                       </div>)}
                     </div>
                   ) : <div className={styles.singleCode} ref={previewRef}>
-                    {isQr ? (error ? <div className={styles.invalidCode}><AlertCircle size={28} /><strong>Check your content</strong></div> : qrDataUrl && <img src={qrDataUrl} alt="Generated QR code" style={{ width: Number(size), imageRendering: "pixelated" }} />) : <><svg ref={barcodeRef} aria-label="Generated barcode" role="img" />{error && <div className={styles.invalidCode}><AlertCircle size={28} /><strong>Check your barcode value</strong></div>}</>}
+                    {isQr ? (error ? <div className={styles.invalidCode}><AlertCircle size={28} /><strong>Check your content</strong></div> : qrDataUrl && <img src={qrDataUrl} alt="Generated QR code" style={{ width: Number(size) * zoom / 100, imageRendering: "pixelated" }} />) : <><svg ref={barcodeRef} aria-label="Generated barcode" role="img" />{error && <div className={styles.invalidCode}><AlertCircle size={28} /><strong>Check your barcode value</strong></div>}</>}
                   </div>}
                   <div className={styles.paperFooter}><span>{String(codeCount).padStart(2, "0")} {codeCount === 1 ? "CODE" : "CODES"}</span><span>Created with BarData<span className={styles.yellowDot}>.</span></span></div>
                 </div>
