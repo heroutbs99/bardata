@@ -33,7 +33,7 @@ export default function GeneratorWorkspace({
   barcodeFormat, setBarcodeFormat, foreground, setForeground, background,
   setBackground, size, setSize, margin, setMargin, columns, setColumns,
   showBulkValue, setShowBulkValue, showQrValue, setShowQrValue, qrDataUrl,
-  error, bulkErrors, copied, barcodeRef, previewRef, bulkSheetRef,
+  error, exportNotice, bulkErrors, copied, barcodeRef, previewRef, bulkSheetRef,
   previewContainerRef, singleExampleValue, usingBulkExamples,
   bulkItems, bulkPlaceholder, reset, copyValue, downloadPng, downloadSvg,
   downloadBulkPdf, barcodeFormats, qrPresets, ColorControl, BarcodePreview, QRCodePreview,
@@ -210,7 +210,7 @@ export default function GeneratorWorkspace({
                 </div>
               </div>
 
-              <div className={styles.previewStatus} aria-live="polite">{hasErrors ? <span className={styles.errorStatus} role="alert"><AlertCircle size={14} />{errorMessage}</span> : <><span><Check size={13} />{isExample ? "Previewing example data" : `${codeCount} ${typeName}${codeCount === 1 ? "" : "s"} ready`}</span><span>Scan to test before printing</span></>}</div>
+              <div className={styles.previewStatus} aria-live="polite">{hasErrors ? <span className={styles.errorStatus} role="alert"><AlertCircle size={14} />{errorMessage}</span> : <><span><Check size={13} />{exportNotice || (isExample ? "Previewing example data" : `${codeCount} ${typeName}${codeCount === 1 ? "" : "s"} ready`)}</span><span>Scan to test before printing</span></>}</div>
               <div className={styles.exportBar}>
                 <div className={styles.exportHeading}><span className={styles.step}>03</span><div><h2>{isQr ? "Download QR codes" : "Download barcodes"}</h2><p>{selectedFormat === "svg" ? "Vector artwork. Scales beautifully." : selectedFormat === "pdf" ? "A4 sheets. Ready for your printer." : "High-quality image. Ready to share."}</p></div></div>
                 <div className={styles.exportActions}><div className={styles.exportFormats} role="group" aria-label="Download format">{["png", "svg", ...(isBulk ? ["pdf"] : [])].map((format) => <button key={format} aria-pressed={selectedFormat === format} onClick={() => setExportFormat(format)} disabled={exporting}>{format.toUpperCase()}</button>)}</div><button className={styles.downloadButton} onClick={handleDownload} disabled={hasErrors || exporting}>{exporting ? <LoaderCircle size={16} className={styles.spinner} /> : <ArrowDownToLine size={16} />}<span>{exporting ? "Preparing…" : `Download ${selectedFormat.toUpperCase()}`}</span></button></div>

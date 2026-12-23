@@ -13,6 +13,7 @@ BarData is a client-side QR code and barcode generator built with Next.js. It su
 - Generate bulk QR and barcode sheets from line-by-line values
 - Export single codes and bulk sheets as PNG or SVG
 - Export bulk sheets as PDF
+- Large PNG sheets are split into several images in a ZIP file
 - System light/dark mode support
 - Responsive layout for desktop and mobile
 - Client-side generation with no backend required
@@ -73,4 +74,6 @@ npm start
 
 ## Privacy
 
-Code generation and export happen entirely in the browser. BarData does not require a backend or account.
+Code generation and export happen entirely in the browser. No account is required, and the values you enter are never sent to a server.
+
+The live site records basic page visits with [PostHog](https://posthog.com) to understand usage. Session recording and automatic event capture are turned off, and code content is not included. Analytics stay off in local development unless you set the PostHog environment variables.

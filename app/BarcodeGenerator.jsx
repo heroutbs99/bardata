@@ -53,18 +53,7 @@ const defaultSizes = {
   bulk: 220,
 };
 
-function downloadDataUrl(dataUrl, fileName) {
-  const link = document.createElement("a");
-  link.download = fileName;
-  link.href = dataUrl;
-  link.style.display = "none";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-}
-
-function downloadText(text, fileName, mime = "text/plain;charset=utf-8") {
-  const blob = new Blob([text], { type: mime });
+function downloadBlob(blob, fileName) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.download = fileName;
@@ -77,6 +66,21 @@ function downloadText(text, fileName, mime = "text/plain;charset=utf-8") {
   // Keep the Blob URL alive long enough for Safari and mobile browsers to
   // finish reading it after the click handler returns.
   window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function downloadText(text, fileName, mime = "text/plain;charset=utf-8") {
+  downloadBlob(new Blob([text], { type: mime }), fileName);
+}
+
+// toBlob returns null when a canvas is too large, so a failed export shows an
+// error instead of saving a broken file.
+function canvasToPngBlob(canvas) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("The browser could not create this image."));
+    }, "image/png");
+  });
 }
 
 function downloadSvgFile(svgText, fileName) {
@@ -192,11 +196,17 @@ function drawBrandFooter(ctx, width, height) {
   ctx.fillText("by tcfella.com", width - 44, height - 24);
 }
 
+// Unlike `Number(value) || fallback`, this keeps a deliberate 0.
+function numberOr(value, fallback) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
 function createBarcodeCanvas(value, options) {
   const canvas = document.createElement("canvas");
 
   const sizeValue = Number(options.size) || 320;
-  const marginValue = Number(options.margin) || 2;
+  const marginValue = numberOr(options.margin, 2);
   const exportScale = options.exportScale || 1;
 
   const barcodeWidth = Math.max(1.6, (sizeValue / 320) * 2.8) * exportScale;
@@ -222,7 +232,7 @@ async function createQrCanvas(value, options) {
   const canvas = document.createElement("canvas");
 
   const sizeValue = Number(options.size) || 360;
-  const marginValue = Number(options.margin) || 2;
+  const marginValue = numberOr(options.margin, 2);
   const exportScale = options.exportScale || 1;
 
   await QRCode.toCanvas(canvas, value, {
@@ -347,6 +357,94 @@ function makeBarcodeSvg(value, options) {
   return { width: w, height: h, inner };
 }
 
+const sheetLayout = { gap: 28, padding: 48, headerHeight: 124, footerHeight: 76 };
+
+function getSheetWidth(cellWidth, columns) {
+  const { gap, padding } = sheetLayout;
+  return padding * 2 + columns * cellWidth + (columns - 1) * gap;
+}
+
+function getSheetHeight(cellHeight, rows) {
+  const { gap, padding, headerHeight, footerHeight } = sheetLayout;
+  return headerHeight + padding + rows * cellHeight + (rows - 1) * gap + footerHeight;
+}
+
+function getRowsThatFit(cellHeight, maxHeight) {
+  const { gap, padding, headerHeight, footerHeight } = sheetLayout;
+  const available = maxHeight - headerHeight - padding - footerHeight;
+  return Math.max(1, Math.floor((available + gap) / (cellHeight + gap)));
+}
+
+// Every cell is sized for the largest barcode, so a long value can never run
+// into its neighbour.
+function measureBarcodeCell({ bulkItems, barcodeFormat, foreground, size, margin, showBulkValue }) {
+  let cellWidth = 620;
+  let cellHeight = 280;
+
+  new Set(bulkItems).forEach((item) => {
+    const barcode = createBarcodeCanvas(item, {
+      format: barcodeFormat,
+      foreground,
+      size,
+      margin,
+      showValue: showBulkValue,
+      exportScale: 1.8,
+    });
+    cellWidth = Math.max(cellWidth, barcode.width + 130);
+    cellHeight = Math.max(cellHeight, barcode.height + 130);
+    barcode.width = 0;
+  });
+
+  return { cellWidth, cellHeight };
+}
+
+function measureQrCell({ size, showValue }) {
+  const cellWidth = Math.max(360, Math.max(280, Number(size) * 1.4) + 120);
+  return { cellWidth, cellHeight: cellWidth + (showValue ? 36 : 0) };
+}
+
+// Browsers cap canvas dimensions and memory, and the limits vary by device.
+const canvasLimits = [
+  { side: 32767, area: 64_000_000 },
+  { side: 16384, area: 32_000_000 },
+  { side: 8192, area: 16_000_000 },
+];
+
+function canCreateCanvas(width, height) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+
+  try {
+    const ctx = canvas.getContext("2d");
+    ctx.fillRect(width - 1, height - 1, 1, 1);
+    return ctx.getImageData(width - 1, height - 1, 1, 1).data[3] === 255;
+  } catch {
+    return false;
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+function getRowsPerPng({ cellWidth, cellHeight }, columns, totalRows) {
+  const width = getSheetWidth(cellWidth, columns);
+  const smallest = canvasLimits[canvasLimits.length - 1];
+  let rows = 1;
+
+  for (const limit of canvasLimits) {
+    const maxHeight = Math.min(limit.side, limit.area / width);
+    rows = Math.min(totalRows, getRowsThatFit(cellHeight, maxHeight));
+    const height = getSheetHeight(cellHeight, rows);
+
+    if (width <= limit.side && (width * height <= smallest.area || canCreateCanvas(width, height))) {
+      return rows;
+    }
+  }
+
+  return rows;
+}
+
 function createBulkExportCanvas({
   bulkItems,
   barcodeFormat,
@@ -355,29 +453,15 @@ function createBulkExportCanvas({
   margin,
   columns,
   showBulkValue,
+  cell,
 }) {
   const exportColumns = Math.max(1, Number(columns));
   const exportScale = 1.8;
-  const previewBarcode = bulkItems.length
-    ? createBarcodeCanvas(bulkItems[0], {
-        format: barcodeFormat,
-        foreground,
-        size,
-        margin,
-        showValue: showBulkValue,
-        exportScale,
-      })
-    : null;
-
-  const cellWidth = Math.max(620, (previewBarcode?.width || 620) + 130);
-  const cellHeight = Math.max(280, (previewBarcode?.height || 180) + 130);
-  const gap = 28;
-  const padding = 48;
-  const headerHeight = 124;
-  const footerHeight = 76;
+  const { cellWidth, cellHeight } = cell;
+  const { gap, padding, headerHeight } = sheetLayout;
   const rows = Math.max(1, Math.ceil(bulkItems.length / exportColumns));
-  const width = padding * 2 + exportColumns * cellWidth + (exportColumns - 1) * gap;
-  const height = headerHeight + padding + rows * cellHeight + (rows - 1) * gap + footerHeight;
+  const width = getSheetWidth(cellWidth, exportColumns);
+  const height = getSheetHeight(cellHeight, rows);
 
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -446,22 +530,18 @@ function QRCodePreview({ value, size, margin, foreground }) {
   );
 }
 
-async function createQRBulkExportCanvas({ bulkItems, foreground, size, margin, columns, showValue }) {
+async function createQRBulkExportCanvas({ bulkItems, foreground, size, margin, columns, showValue, cell }) {
   const exportColumns = Math.max(1, Number(columns));
   const qrSize = Math.max(280, Number(size) * 1.4);
   const labelHeight = showValue ? 36 : 0;
   const qrCanvases = await Promise.all(
     bulkItems.map((item) => createQrCanvas(item, { foreground, size: qrSize, margin, exportScale: 1 }))
   );
-  const cellSize = Math.max(360, qrSize + 120);
-  const gap = 28;
-  const padding = 48;
-  const headerHeight = 124;
-  const footerHeight = 76;
+  const { cellWidth: cellSize, cellHeight } = cell;
+  const { gap, padding, headerHeight } = sheetLayout;
   const rows = Math.max(1, Math.ceil(bulkItems.length / exportColumns));
-  const width = padding * 2 + exportColumns * cellSize + (exportColumns - 1) * gap;
-  const cellHeight = cellSize + labelHeight;
-  const height = headerHeight + padding + rows * cellHeight + (rows - 1) * gap + footerHeight;
+  const width = getSheetWidth(cellSize, exportColumns);
+  const height = getSheetHeight(cellHeight, rows);
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -785,6 +865,7 @@ export default function BarcodeQrGeneratorApp() {
   const [showQrValue, setShowQrValue] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState("");
   const [error, setError] = useState("");
+  const [exportNotice, setExportNotice] = useState("");
   const [copied, setCopied] = useState(false);
 
   const barcodeRef = useRef(null);
@@ -834,7 +915,9 @@ export default function BarcodeQrGeneratorApp() {
     let cancelled = false;
     const updateError = (message) => {
       queueMicrotask(() => {
-        if (!cancelled) setError(message);
+        if (cancelled) return;
+        setError(message);
+        setExportNotice("");
       });
     };
 
@@ -915,24 +998,56 @@ export default function BarcodeQrGeneratorApp() {
     }
   };
 
-  const downloadPng = async () => {
-    try {
-      const canvas =
-        mode === "bulk"
-          ? bulkType === "qr"
-            ? await createQRBulkExportCanvas({ bulkItems, foreground, size, margin, columns, showValue: showQrValue })
-            : createBulkExportCanvas({ bulkItems, barcodeFormat, foreground, size, margin, columns, showBulkValue })
-          : await createSingleExportCanvas({ mode, value: effectiveValue, barcodeFormat, foreground, background: codeBg, size, margin });
+  const measureBulkCell = () =>
+    bulkType === "qr"
+      ? measureQrCell({ size, showValue: showQrValue })
+      : measureBarcodeCell({ bulkItems, barcodeFormat, foreground, size, margin, showBulkValue });
 
-      downloadDataUrl(
-        canvas.toDataURL("image/png"),
-        mode === "bulk"
-          ? bulkType === "qr" ? "bardata-bulk-qr.png" : "bardata-bulk-barcodes.png"
-          : `${fileBase}-bardata.png`
-      );
+  const createSheetCanvas = (items, cell) =>
+    bulkType === "qr"
+      ? createQRBulkExportCanvas({ bulkItems: items, foreground, size, margin, columns, showValue: showQrValue, cell })
+      : createBulkExportCanvas({ bulkItems: items, barcodeFormat, foreground, size, margin, columns, showBulkValue, cell });
+
+  const downloadPng = async () => {
+    setExportNotice("");
+
+    try {
+      if (mode !== "bulk") {
+        const canvas = await createSingleExportCanvas({ mode, value: effectiveValue, barcodeFormat, foreground, background: codeBg, size, margin });
+        downloadBlob(await canvasToPngBlob(canvas), `${fileBase}-bardata.png`);
+        return;
+      }
+
+      const sheetName = bulkType === "qr" ? "bardata-bulk-qr" : "bardata-bulk-barcodes";
+      const sheetColumns = Math.max(1, Number(columns));
+      const cell = measureBulkCell();
+      const totalRows = Math.ceil(bulkItems.length / sheetColumns);
+      const itemsPerSheet = getRowsPerPng(cell, sheetColumns, totalRows) * sheetColumns;
+
+      if (bulkItems.length <= itemsPerSheet) {
+        downloadBlob(await canvasToPngBlob(await createSheetCanvas(bulkItems, cell)), `${sheetName}.png`);
+        return;
+      }
+
+      // Too large for one image, so save several full-size sheets in a ZIP.
+      const { zipSync } = await import("fflate");
+      const files = {};
+      let sheetCount = 0;
+
+      for (let offset = 0; offset < bulkItems.length; offset += itemsPerSheet) {
+        const canvas = await createSheetCanvas(bulkItems.slice(offset, offset + itemsPerSheet), cell);
+        const blob = await canvasToPngBlob(canvas);
+        canvas.width = 0;
+        sheetCount += 1;
+        files[`${sheetName}-${String(sheetCount).padStart(2, "0")}.png`] = new Uint8Array(await blob.arrayBuffer());
+      }
+
+      // PNG data is already compressed, so store it as is.
+      downloadBlob(new Blob([zipSync(files, { level: 0 })], { type: "application/zip" }), `${sheetName}.zip`);
+      setExportNotice(`Large sheet saved as ${sheetCount} PNGs in a ZIP`);
     } catch (err) {
       console.error("PNG export failed:", err);
-      setError("Could not export PNG. Check the barcode value and format.");
+      setError("Could not export PNG. Try fewer values, or download a PDF or SVG instead.");
     }
   };
 
@@ -1068,23 +1183,22 @@ export default function BarcodeQrGeneratorApp() {
         return;
       }
 
-      const previewBarcode = bulkItems.length
-        ? makeBarcodeSvg(bulkItems[0], { format: barcodeFormat, foreground, size, margin, showValue: showBulkValue })
-        : null;
-      const cellWidth = Math.max(400, (previewBarcode?.width || 400) + 100);
-      const cellHeight = Math.max(180, (previewBarcode?.height || 150) + 80);
+      const barcodes = bulkItems.map((item) =>
+        makeBarcodeSvg(item, {
+          format: barcodeFormat,
+          foreground,
+          size,
+          margin,
+          showValue: showBulkValue,
+        })
+      );
+      const cellWidth = barcodes.reduce((widest, { width }) => Math.max(widest, width + 100), 400);
+      const cellHeight = barcodes.reduce((tallest, { height }) => Math.max(tallest, height + 80), 180);
       const width = padding * 2 + exportColumns * cellWidth + (exportColumns - 1) * gap;
       const height = headerHeight + padding + rows * cellHeight + (rows - 1) * gap + footerHeight;
 
-      const cells = bulkItems
-        .map((item, index) => {
-          const barcode = makeBarcodeSvg(item, {
-            format: barcodeFormat,
-            foreground,
-            size,
-            margin,
-            showValue: showBulkValue,
-          });
+      const cells = barcodes
+        .map((barcode, index) => {
           const col = index % exportColumns;
           const row = Math.floor(index / exportColumns);
           const x = padding + col * (cellWidth + gap);
@@ -1116,85 +1230,29 @@ export default function BarcodeQrGeneratorApp() {
 
   const downloadBulkPdf = async () => {
     if (mode !== "bulk" || bulkErrors.length) return;
+    setExportNotice("");
 
     try {
       const { default: jsPDF } = await import("jspdf");
-      const pdf = new jsPDF("p", "mm", "a4");
+      const pdf = new jsPDF({ orientation: "p", unit: "mm", format: "a4", compress: true });
       const pageWidthMm = pdf.internal.pageSize.getWidth();
       const pageHeightMm = pdf.internal.pageSize.getHeight();
       const marginMm = 6;
       const usableWidthMm = pageWidthMm - marginMm * 2;
       const usableHeightMm = pageHeightMm - marginMm * 2;
       const exportColumns = Math.max(1, Number(columns));
-      const gap = 28;
-      const padding = 48;
-      const headerHeight = 124;
-      const footerHeight = 76;
-
-      let exportCanvasWidth;
-      let exportCellHeight;
-
-      if (bulkType === "qr") {
-        const qrSize = Math.max(280, Number(size) * 1.4);
-        const cellSize = Math.max(360, qrSize + 120);
-        const labelHeight = showQrValue ? 36 : 0;
-        exportCellHeight = cellSize + labelHeight;
-        exportCanvasWidth =
-          padding * 2 +
-          exportColumns * cellSize +
-          (exportColumns - 1) * gap;
-      } else {
-        const previewBarcode = createBarcodeCanvas(bulkItems[0], {
-          format: barcodeFormat,
-          foreground,
-          size,
-          margin,
-          showValue: showBulkValue,
-          exportScale: 1.8,
-        });
-        const cellWidth = Math.max(620, previewBarcode.width + 130);
-        exportCellHeight = Math.max(280, previewBarcode.height + 130);
-        exportCanvasWidth =
-          padding * 2 +
-          exportColumns * cellWidth +
-          (exportColumns - 1) * gap;
-      }
+      const cell = measureBulkCell();
 
       // Calculate how many complete rows fit on A4. Pages are then rendered
       // independently so a page boundary can never cut through a code.
       const maxCanvasHeight =
-        exportCanvasWidth * (usableHeightMm / usableWidthMm);
-      const fixedCanvasHeight = headerHeight + padding + footerHeight;
-      const rowsPerPage = Math.max(
-        1,
-        Math.floor(
-          (maxCanvasHeight - fixedCanvasHeight + gap) /
-            (exportCellHeight + gap)
-        )
-      );
+        getSheetWidth(cell.cellWidth, exportColumns) * (usableHeightMm / usableWidthMm);
+      const rowsPerPage = getRowsThatFit(cell.cellHeight, maxCanvasHeight);
       const itemsPerPage = rowsPerPage * exportColumns;
 
       for (let offset = 0; offset < bulkItems.length; offset += itemsPerPage) {
         const pageItems = bulkItems.slice(offset, offset + itemsPerPage);
-        const pageCanvas =
-          bulkType === "qr"
-            ? await createQRBulkExportCanvas({
-                bulkItems: pageItems,
-                foreground,
-                size,
-                margin,
-                columns,
-                showValue: showQrValue,
-              })
-            : createBulkExportCanvas({
-                bulkItems: pageItems,
-                barcodeFormat,
-                foreground,
-                size,
-                margin,
-                columns,
-                showBulkValue,
-              });
+        const pageCanvas = await createSheetCanvas(pageItems, cell);
 
         if (offset > 0) pdf.addPage();
 
@@ -1212,7 +1270,9 @@ export default function BarcodeQrGeneratorApp() {
           x,
           marginMm,
           renderedWidthMm,
-          renderedHeightMm
+          renderedHeightMm,
+          undefined,
+          "FAST"
         );
       }
 
@@ -1234,7 +1294,7 @@ export default function BarcodeQrGeneratorApp() {
         setBulkValues, barcodeFormat, setBarcodeFormat, foreground, setForeground,
         background, setBackground, size, setSize, margin, setMargin, columns,
         setColumns, showBulkValue, setShowBulkValue, showQrValue, setShowQrValue,
-        qrDataUrl, error, bulkErrors, copied, barcodeRef, previewRef,
+        qrDataUrl, error, exportNotice, bulkErrors, copied, barcodeRef, previewRef,
         bulkSheetRef, previewContainerRef, singleExampleValue, effectiveValue,
         usingBulkExamples, bulkItems, bulkPlaceholder, reset, copyValue,
         downloadPng, downloadSvg, downloadBulkPdf, barcodeFormats, qrPresets,
