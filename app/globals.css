@@ -128,3 +128,11 @@
     @apply font-sans;
   }
 }
+
+/* The size of the whole site. Every size is in rem, so this one number scales
+   it all, codes included. Phones and tablets stay at 100%, for easy tapping. */
+@media (min-width: 641px) and (pointer: fine) {
+  html {
+    font-size: 90%;
+  }
+}

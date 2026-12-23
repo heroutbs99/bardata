@@ -9,12 +9,14 @@ BarData is a client-side QR code and barcode generator built with Next.js. It su
 ## Features
 
 - Generate QR codes for URLs, text, email, phone numbers, and Wi-Fi
-- Generate single barcodes
-- Generate bulk QR and barcode sheets from line-by-line values
+- Four modes: one barcode, many barcodes, one QR code, many QR codes
+- One value per line for many codes, with bad lines marked and explained
+- Select codes with click, Ctrl/Cmd + click or Shift + click to highlight them or save only those
+- Full screen view for scanning codes straight from a laptop or phone screen
 - Export single codes and bulk sheets as PNG or SVG
-- Export bulk sheets as PDF
+- Export bulk sheets as PDF, or print a single code
 - Large PNG sheets are split into several images in a ZIP file
-- System light/dark mode support
+- Light and dark mode, following the system until you choose one
 - Responsive layout for desktop and mobile
 - Client-side generation with no backend required
 

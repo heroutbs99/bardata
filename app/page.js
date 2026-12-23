@@ -3,7 +3,7 @@ import { SITE_NAME, SITE_URL } from "@/lib/site";
 
 const title = "Free Barcode Generator & QR Codes Online | BarData";
 const description =
-  "Generate barcodes and QR codes free online. Create Code 128, EAN-13 and UPC barcodes, customize bulk labels, and download PNG, SVG or bulk PDF. No sign-up.";
+  "Generate barcodes and QR codes free online. Create Code 128, EAN-13 and UPC barcodes, scan them from your screen, and download PNG, SVG or bulk PDF. No sign-up.";
 
 // Keep public-page metadata separate from the private analytics routes.
 export const metadata = {

@@ -1,573 +1,268 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import {
-  Activity,
-  CalendarDays,
-  CalendarRange,
-  Clock3,
-  CornerUpRight,
-  Eye,
-  Gauge,
-  Globe2,
-  MapPin,
-  Monitor,
-  MousePointer2,
-  Smartphone,
-  Tablet,
-  Users,
-} from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import BrandMark from "../BrandMark";
+import studio from "../generator.module.css";
+import { useDark, useMedia } from "../hooks";
+import { changeCredentialsAction, logoutAction } from "./actions";
 import styles from "./analytics.module.css";
 
-const numberFormatter = new Intl.NumberFormat("en-CA");
+const RANGES = [[1, "Today"], [7, "7 days"], [30, "30 days"], [90, "90 days"]];
+const LIST_LENGTH = 60;
 
-function formatNumber(value) {
-  return numberFormatter.format(value || 0);
+const number = new Intl.NumberFormat("en-CA");
+const format = (value) => number.format(value || 0);
+const asDate = (day) => new Date(`${day}T12:00:00Z`);
+const say = (day, options) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...options }).format(asDate(day));
+const shortDay = (day) => say(day, { month: "short", day: "numeric" });
+const longDay = (day) => say(day, { weekday: "long", month: "long", day: "numeric" });
+const clock = (hour) => `${hour % 12 || 12} ${hour < 12 ? "AM" : "PM"}`;
+const total = (rows, metric) => rows.reduce((sum, row) => sum + row[metric], 0);
+
+function unit(count, metric) {
+  return `${metric === "pageviews" ? "page view" : "visitor"}${count === 1 ? "" : "s"}`;
 }
 
-function parseDate(date) {
-  return new Date(`${date}T12:00:00Z`);
-}
-
-function dateKey(date) {
-  return date.toISOString().slice(0, 10);
-}
-
-function addDays(date, amount) {
-  const next = parseDate(date);
-  next.setUTCDate(next.getUTCDate() + amount);
-  return dateKey(next);
-}
-
-function formatDay(date, options = {}) {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "UTC",
-    month: "short",
-    day: "numeric",
-    ...options,
-  }).format(parseDate(date));
-}
-
-function formatVisitTime(value) {
-  const parsed = new Date(value);
-
-  if (Number.isNaN(parsed.getTime())) {
-    return value.replace("T", " ");
+// The next round number above the tallest bar, with a whole number halfway.
+function roundTop(value) {
+  for (let size = 1; ; size *= 10) {
+    const top = [2, 3, 4, 5, 6, 8, 10].find((step) => step * size >= value && (step * size) % 2 === 0);
+    if (top) return top * size;
   }
-
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Toronto",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(parsed);
 }
 
-function formatHour(hour) {
-  const start = new Date(Date.UTC(2020, 0, 1, hour));
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "UTC",
-    hour: "numeric",
-  }).format(start);
-}
-
-function rangeLabel(from, to) {
-  if (from === to) {
-    return formatDay(from, { year: "numeric" });
+function comparison({ daily, days, picked, today, metric, now }) {
+  if (picked) {
+    const before = daily[daily.findIndex((day) => day.date === picked) - 1];
+    if (!before) return "";
+    return `${format(before[metric])} ${unit(before[metric], metric)} ${picked === today ? "yesterday" : "the day before"}`;
   }
-
-  return `${formatDay(from)} – ${formatDay(to, { year: "numeric" })}`;
+  const earlier = daily.slice(-days * 2, -days);
+  if (earlier.length < days) return "As far back as it goes";
+  const was = total(earlier, metric);
+  if (!was) return `No ${unit(0, metric)} in the ${days} days before`;
+  const change = Math.round(((now - was) / was) * 100);
+  return change ? `${change > 0 ? "Up" : "Down"} ${format(Math.abs(change))}% on the ${days} days before` : `Same as the ${days} days before`;
 }
 
-function rangeFor(days, latestDate) {
-  return {
-    from: addDays(latestDate, -(days - 1)),
-    to: latestDate,
-    preset: days,
-  };
-}
+function DayChart({ days, metric, picked, pick, today, phone }) {
+  const [hovered, setHovered] = useState(null);
+  const top = roundTop(Math.max(...days.map((day) => day[metric])));
+  const place = (index) => ((index + 0.5) / days.length) * 100;
+  const step = Math.max(1, Math.ceil(days.length / (phone ? 4 : 7)));
+  const at = days.findIndex((day) => day.date === hovered);
+  const tip = days[at];
+  const reachable = picked || today;
 
-function DeviceIcon({ device }) {
-  const normalized = device.toLowerCase();
-
-  if (normalized.includes("mobile")) {
-    return <Smartphone aria-hidden="true" size={14} />;
-  }
-
-  if (normalized.includes("tablet")) {
-    return <Tablet aria-hidden="true" size={14} />;
-  }
-
-  return <Monitor aria-hidden="true" size={14} />;
-}
-
-function MetricCard({ icon: Icon, label, value, note }) {
-  return (
-    <article className={styles.metricCard}>
-      <div className={styles.metricTopline}>
-        <span>{label}</span>
-        <span className={styles.metricIcon}>
-          <Icon aria-hidden="true" size={18} />
-        </span>
-      </div>
-      <strong>{value}</strong>
-      <small>{note}</small>
-    </article>
-  );
-}
-
-function EmptyState({ children }) {
-  return <div className={styles.emptyState}>{children}</div>;
-}
-
-export default function AnalyticsExplorer({ data }) {
-  const daily = useMemo(() => data.daily || [], [data.daily]);
-  const latestDate = daily.at(-1)?.date || dateKey(new Date());
-  const [range, setRange] = useState(() => rangeFor(30, latestDate));
-  const [hoveredDay, setHoveredDay] = useState(latestDate);
-  const [hoveredHour, setHoveredHour] = useState(null);
-
-  const filteredDaily = useMemo(
-    () => daily.filter((day) => day.date >= range.from && day.date <= range.to),
-    [daily, range]
-  );
-  const selectedDay = filteredDaily.some((day) => day.date === hoveredDay)
-    ? hoveredDay
-    : filteredDaily.at(-1)?.date || latestDate;
-
-  const hourlyForDay = useMemo(() => {
-    const byHour = new Map(
-      (data.hourly || [])
-        .filter((entry) => entry.date === selectedDay)
-        .map((entry) => [entry.hour, entry])
-    );
-
-    return Array.from({ length: 24 }, (_, hour) =>
-      byHour.get(hour) || {
-        date: selectedDay,
-        hour,
-        pageviews: 0,
-        visitors: 0,
-      }
-    );
-  }, [data.hourly, selectedDay]);
-
-  const pageRows = useMemo(() => {
-    const pages = new Map();
-
-    for (const page of data.pages || []) {
-      if (page.date < range.from || page.date > range.to) continue;
-      const current = pages.get(page.pathname) || {
-        pathname: page.pathname,
-        pageviews: 0,
-        visitors: 0,
-      };
-      current.pageviews += page.pageviews;
-      current.visitors += page.visitors;
-      pages.set(page.pathname, current);
-    }
-
-    return [...pages.values()]
-      .sort((left, right) => right.pageviews - left.pageviews)
-      .slice(0, 8);
-  }, [data.pages, range]);
-
-  const recentVisits = useMemo(
-    () =>
-      (data.recent || []).filter(
-        (visit) => visit.date >= range.from && visit.date <= range.to
-      ),
-    [data.recent, range]
-  );
-
-  const totals = useMemo(() => {
-    const pageviews = filteredDaily.reduce(
-      (sum, day) => sum + day.pageviews,
-      0
-    );
-    const visitors = filteredDaily.reduce(
-      (sum, day) => sum + day.visitors,
-      0
-    );
-    const busiestDay = filteredDaily.reduce(
-      (busiest, day) =>
-        !busiest || day.pageviews > busiest.pageviews ? day : busiest,
-      null
-    );
-    const peakHour = hourlyForDay.reduce(
-      (peak, hour) => (hour.pageviews > peak.pageviews ? hour : peak),
-      hourlyForDay[0]
-    );
-
-    return {
-      pageviews,
-      visitors,
-      viewsPerVisitor: visitors ? pageviews / visitors : 0,
-      busiestDay,
-      peakHour,
-    };
-  }, [filteredDaily, hourlyForDay]);
-
-  const maximumDailyViews = Math.max(
-    1,
-    ...filteredDaily.map((day) => day.pageviews)
-  );
-  const maximumHourlyViews = Math.max(
-    1,
-    ...hourlyForDay.map((hour) => hour.pageviews)
-  );
-  const selectedDailyIndex = filteredDaily.findIndex(
-    (day) => day.date === selectedDay
-  );
-  const selectedDaily = filteredDaily[selectedDailyIndex] || {
-    date: selectedDay,
-    pageviews: 0,
-    visitors: 0,
-  };
-  const previousDaily = filteredDaily[selectedDailyIndex - 1];
-  const dailyChange = previousDaily?.pageviews
-    ? ((selectedDaily.pageviews - previousDaily.pageviews) /
-        previousDaily.pageviews) *
-      100
-    : null;
-  const peakHourIndex = totals.peakHour?.hour || 0;
-  const selectedHour =
-    hourlyForDay[hoveredHour ?? peakHourIndex] || hourlyForDay[0];
-  const calendarMaximum = Math.max(1, ...daily.map((day) => day.pageviews));
-  const calendarPadding = Array(parseDate(daily[0]?.date || latestDate).getUTCDay())
-    .fill(null);
-  const calendarDays = [...calendarPadding, ...daily];
-  const maxPageViews = Math.max(1, ...pageRows.map((page) => page.pageviews));
-  const referralCount = recentVisits.filter(
-    (visit) => visit.referrer !== "Direct"
-  ).length;
-
-  function choosePreset(days) {
-    setRange(rangeFor(days, latestDate));
-    setHoveredDay(latestDate);
-    setHoveredHour(null);
-  }
-
-  function chooseDay(date) {
-    setRange({ from: date, to: date, preset: "custom" });
-    setHoveredDay(date);
-    setHoveredHour(null);
-  }
-
-  function changeBoundary(boundary, value) {
-    if (!value) return;
-    const next = { ...range, [boundary]: value, preset: "custom" };
-
-    if (next.from > next.to) {
-      if (boundary === "from") next.to = value;
-      else next.from = value;
-    }
-
-    setRange(next);
-    setHoveredDay(next.to);
-    setHoveredHour(null);
-  }
-
-  if (data.error) {
-    return (
-      <section className={styles.errorCard}>
-        <strong>Analytics is connected, but data could not be loaded.</strong>
-        <span>{data.error}</span>
-      </section>
-    );
+  function move(event) {
+    const steps = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    const next = steps && event.currentTarget.children[[...event.currentTarget.children].indexOf(document.activeElement) + steps];
+    if (next) { event.preventDefault(); next.focus(); }
   }
 
   return (
-    <>
-      <section className={styles.rangeToolbar} aria-label="Analytics date range">
-        <div className={styles.rangePresets}>
-          {[
-            [1, "Today"],
-            [7, "7 days"],
-            [30, "30 days"],
-            [90, "90 days"],
-          ].map(([days, label]) => (
+    <div className={styles.plot}>
+      <div className={styles.plotArea}>
+        {[0, top / 2, top].map((tick) => <div key={tick} className={styles.tick} style={{ bottom: `${(tick / top) * 100}%` }}><span>{format(tick)}</span></div>)}
+        <div className={styles.bars} data-dense={days.length > 40} data-picked={Boolean(picked)} role="group" aria-label="Days. Use the left and right arrow keys to move." onKeyDown={move} onMouseLeave={() => setHovered(null)}>
+          {days.map((day) => (
             <button
-              className={range.preset === days ? styles.activePreset : ""}
-              key={days}
-              onClick={() => choosePreset(days)}
-              type="button"
+              key={day.date} type="button" tabIndex={day.date === reachable ? 0 : -1}
+              aria-pressed={day.date === picked} aria-label={`${longDay(day.date)}: ${format(day.visitors)} ${unit(day.visitors, "visitors")}, ${format(day.pageviews)} ${unit(day.pageviews, "pageviews")}`}
+              onClick={() => pick(day.date === picked ? null : day.date)} onMouseEnter={() => setHovered(day.date)} onFocus={() => setHovered(day.date)} onBlur={() => setHovered(null)}
             >
-              {label}
+              <span style={{ height: `${(day[metric] / top) * 100}%` }} />
             </button>
           ))}
         </div>
-        <div className={styles.customRange}>
-          <CalendarRange aria-hidden="true" size={16} />
-          <label>
-            <span>From</span>
-            <input
-              max={latestDate}
-              min={daily[0]?.date}
-              onChange={(event) => changeBoundary("from", event.target.value)}
-              type="date"
-              value={range.from}
-            />
-          </label>
-          <i>to</i>
-          <label>
-            <span>To</span>
-            <input
-              max={latestDate}
-              min={daily[0]?.date}
-              onChange={(event) => changeBoundary("to", event.target.value)}
-              type="date"
-              value={range.to}
-            />
-          </label>
-        </div>
-        <strong className={styles.rangeSummary}>{rangeLabel(range.from, range.to)}</strong>
-      </section>
-
-      <section className={styles.metrics} aria-label="Traffic summary">
-        <MetricCard
-          icon={Users}
-          label="Daily visitors"
-          value={formatNumber(totals.visitors)}
-          note="Sum of unique browsers per day"
-        />
-        <MetricCard
-          icon={Eye}
-          label="Page views"
-          value={formatNumber(totals.pageviews)}
-          note={`${filteredDaily.length} day${filteredDaily.length === 1 ? "" : "s"} selected`}
-        />
-        <MetricCard
-          icon={Gauge}
-          label="Views per visitor"
-          value={totals.viewsPerVisitor.toFixed(1)}
-          note="Engagement within this range"
-        />
-        <MetricCard
-          icon={Clock3}
-          label="Peak time"
-          value={formatHour(peakHourIndex)}
-          note={`On ${formatDay(selectedDay)}`}
-        />
-      </section>
-
-      <section className={styles.explorerGrid}>
-        <article className={`${styles.panel} ${styles.trendPanel}`}>
-          <div className={styles.panelHeading}>
-            <div>
-              <p className={styles.eyebrow}>Interactive trend</p>
-              <h2>Daily traffic</h2>
-            </div>
-            <div className={styles.legend}>
-              <span><i className={styles.viewsKey} /> Page views</span>
-              <span><i className={styles.visitorsKey} /> Visitors</span>
-            </div>
-          </div>
-
-          <div className={styles.trendDetail} aria-live="polite">
-            <div>
-              <span>{formatDay(selectedDaily.date, { weekday: "long", year: "numeric" })}</span>
-              <strong>{formatNumber(selectedDaily.pageviews)} page views</strong>
-            </div>
-            <dl>
-              <div><dt>Visitors</dt><dd>{formatNumber(selectedDaily.visitors)}</dd></div>
-              <div>
-                <dt>Views / visitor</dt>
-                <dd>{selectedDaily.visitors ? (selectedDaily.pageviews / selectedDaily.visitors).toFixed(1) : "0.0"}</dd>
-              </div>
-              <div>
-                <dt>Vs previous day</dt>
-                <dd className={dailyChange > 0 ? styles.positive : dailyChange < 0 ? styles.negative : ""}>
-                  {dailyChange === null ? "—" : `${dailyChange > 0 ? "+" : ""}${dailyChange.toFixed(0)}%`}
-                </dd>
-              </div>
-            </dl>
-          </div>
-
-          <div className={styles.interactiveTrend} aria-label="Interactive daily traffic chart">
-            {filteredDaily.map((day, index) => (
-              <button
-                aria-label={`${formatDay(day.date)}: ${day.pageviews} page views and ${day.visitors} visitors`}
-                className={`${styles.trendColumn} ${day.date === selectedDay ? styles.activeTrendColumn : ""}`}
-                key={day.date}
-                onClick={() => setHoveredDay(day.date)}
-                onFocus={() => setHoveredDay(day.date)}
-                onMouseEnter={() => setHoveredDay(day.date)}
-                style={{ minWidth: filteredDaily.length > 45 ? 8 : filteredDaily.length > 20 ? 15 : 26 }}
-                type="button"
-              >
-                <span className={styles.trendBars}>
-                  <i
-                    className={styles.trendVisitorBar}
-                    style={{ height: `${Math.max(day.visitors ? 4 : 0, (day.visitors / maximumDailyViews) * 100)}%` }}
-                  />
-                  <i
-                    className={styles.trendViewBar}
-                    style={{ height: `${Math.max(day.pageviews ? 6 : 0, (day.pageviews / maximumDailyViews) * 100)}%` }}
-                  />
-                </span>
-                <span className={styles.trendLabel}>
-                  {index === 0 || index === filteredDaily.length - 1 || index % Math.max(1, Math.ceil(filteredDaily.length / 6)) === 0
-                    ? formatDay(day.date, { month: filteredDaily.length > 14 ? undefined : "short" })
-                    : ""}
-                </span>
-              </button>
-            ))}
-          </div>
-          <p className={styles.interactionHint}>
-            <MousePointer2 aria-hidden="true" size={13} /> Hover or focus a day to inspect it and update the hourly view.
-          </p>
-        </article>
-
-        <article className={`${styles.panel} ${styles.hourlyPanel}`}>
-          <div className={styles.panelHeading}>
-            <div>
-              <p className={styles.eyebrow}>{formatDay(selectedDay)}</p>
-              <h2>Time of day</h2>
-            </div>
-            <Clock3 aria-hidden="true" size={20} />
-          </div>
-          <div className={styles.hourDetail} aria-live="polite">
-            <strong>{formatHour(selectedHour.hour)} – {formatHour((selectedHour.hour + 1) % 24)}</strong>
-            <span>{formatNumber(selectedHour.pageviews)} views · {formatNumber(selectedHour.visitors)} visitors</span>
-          </div>
-          <div className={styles.hourlyChart} aria-label={`Hourly traffic for ${formatDay(selectedDay)}`}>
-            {hourlyForDay.map((hour) => (
-              <button
-                aria-label={`${formatHour(hour.hour)}: ${hour.pageviews} page views`}
-                className={`${styles.hourColumn} ${hour.hour === selectedHour.hour ? styles.activeHour : ""}`}
-                key={hour.hour}
-                onFocus={() => setHoveredHour(hour.hour)}
-                onMouseEnter={() => setHoveredHour(hour.hour)}
-                type="button"
-              >
-                <i style={{ height: `${Math.max(hour.pageviews ? 6 : 0, (hour.pageviews / maximumHourlyViews) * 100)}%` }} />
-                <span>{hour.hour % 6 === 0 ? formatHour(hour.hour) : ""}</span>
-              </button>
-            ))}
-          </div>
-          <div className={styles.dayPartLegend}>
-            <span>Night</span><span>Morning</span><span>Afternoon</span><span>Evening</span>
-          </div>
-        </article>
-      </section>
-
-      <section className={styles.insightGrid}>
-        <article className={`${styles.panel} ${styles.calendarPanel}`}>
-          <div className={styles.panelHeading}>
-            <div>
-              <p className={styles.eyebrow}>Last 90 days</p>
-              <h2>Visit calendar</h2>
-            </div>
-            <CalendarDays aria-hidden="true" size={20} />
-          </div>
-          <div className={styles.calendarCaption}>
-            <span>{formatDay(daily[0]?.date || latestDate, { month: "long", year: "numeric" })}</span>
-            <span>{formatDay(latestDate, { month: "long", year: "numeric" })}</span>
-          </div>
-          <div className={styles.heatmapWrap}>
-            <div className={styles.weekdayLabels} aria-hidden="true">
-              <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
-            </div>
-            <div className={styles.heatmap}>
-              {calendarDays.map((day, index) => {
-                if (!day) return <span className={styles.heatmapSpacer} key={`spacer-${index}`} />;
-                const ratio = day.pageviews / calendarMaximum;
-                const level = day.pageviews === 0 ? 0 : ratio < 0.25 ? 1 : ratio < 0.5 ? 2 : ratio < 0.75 ? 3 : 4;
-                return (
-                  <button
-                    aria-label={`${formatDay(day.date, { year: "numeric" })}: ${day.pageviews} page views, ${day.visitors} visitors`}
-                    className={`${styles.heatCell} ${day.date >= range.from && day.date <= range.to ? styles.selectedHeatCell : ""}`}
-                    data-level={level}
-                    key={day.date}
-                    onClick={() => chooseDay(day.date)}
-                    title={`${formatDay(day.date)} · ${day.pageviews} views · ${day.visitors} visitors`}
-                    type="button"
-                  />
-                );
-              })}
-            </div>
-          </div>
-          <div className={styles.heatLegend}>
-            <span>Less</span>
-            {[0, 1, 2, 3, 4].map((level) => <i data-level={level} key={level} />)}
-            <span>More</span>
-          </div>
-          <p className={styles.interactionHint}>Select any square to focus the full dashboard on that day.</p>
-        </article>
-
-        <article className={`${styles.panel} ${styles.pagesPanel}`}>
-          <div className={styles.panelHeading}>
-            <div>
-              <p className={styles.eyebrow}>Selected range</p>
-              <h2>Top pages</h2>
-            </div>
-            <Globe2 aria-hidden="true" size={20} />
-          </div>
-          {pageRows.length === 0 ? (
-            <EmptyState>No page views in this range.</EmptyState>
-          ) : (
-            <div className={styles.rankedPages}>
-              {pageRows.map((page, index) => (
-                <div className={styles.rankedPage} key={page.pathname}>
-                  <span className={styles.pageRank}>{String(index + 1).padStart(2, "0")}</span>
-                  <div>
-                    <strong>{page.pathname}</strong>
-                    <i><b style={{ width: `${(page.pageviews / maxPageViews) * 100}%` }} /></i>
-                  </div>
-                  <span><strong>{formatNumber(page.pageviews)}</strong><small>{formatNumber(page.visitors)} visitors</small></span>
-                </div>
-              ))}
-            </div>
-          )}
-        </article>
-      </section>
-
-      <article className={`${styles.panel} ${styles.activityPanel}`}>
-        <div className={styles.activityHeading}>
-          <div>
-            <p className={styles.eyebrow}>Meaningful activity</p>
-            <h2>Recent visits</h2>
-            <p>See where each visit came from, what they viewed, and the device context behind it.</p>
-          </div>
-          <div className={styles.activitySummary}>
-            <span><Activity size={15} /> {formatNumber(recentVisits.length)} recorded</span>
-            <span><CornerUpRight size={15} /> {formatNumber(referralCount)} referrals</span>
-          </div>
-        </div>
-        {recentVisits.length === 0 ? (
-          <EmptyState>No recorded visits in this range.</EmptyState>
-        ) : (
-          <div className={styles.activityFeed}>
-            {recentVisits.slice(0, 100).map((visit, index) => {
-              const showDate = index === 0 || recentVisits[index - 1].date !== visit.date;
-              return (
-                <div key={`${visit.visitedAt}-${visit.pathname}-${index}`}>
-                  {showDate ? (
-                    <div className={styles.activityDate}>
-                      <CalendarDays aria-hidden="true" size={14} />
-                      {formatDay(visit.date, { weekday: "long", year: "numeric" })}
-                    </div>
-                  ) : null}
-                  <section className={styles.activityItem}>
-                    <time>{formatVisitTime(visit.visitedAt)}</time>
-                    <span className={styles.activityPulse} />
-                    <div className={styles.activityPath}>
-                      <strong>{visit.pathname}</strong>
-                      <span className={visit.referrer === "Direct" ? styles.directBadge : styles.referralBadge}>
-                        {visit.referrer === "Direct" ? "Direct visit" : `From ${visit.referrer}`}
-                      </span>
-                    </div>
-                    <div className={styles.activityMeta}>
-                      <span><DeviceIcon device={visit.device} /> {visit.browser} on {visit.operatingSystem}</span>
-                      <span><MapPin aria-hidden="true" size={14} /> {visit.location}</span>
-                    </div>
-                  </section>
-                </div>
-              );
-            })}
+        {tip && (
+          <div className={styles.tip} aria-hidden="true" style={{ left: `${place(at)}%`, bottom: `calc(${Math.min(84, (tip[metric] / top) * 100)}% + 0.625rem)`, transform: `translateX(${place(at) > 80 ? -88 : place(at) < 20 ? -12 : -50}%)` }}>
+            <strong>{tip.date === today ? "Today so far" : longDay(tip.date)}</strong>{format(tip[metric])} {unit(tip[metric], metric)}
           </div>
         )}
-      </article>
-    </>
+      </div>
+      <div className={styles.dates} aria-hidden="true">
+        {days.map((day, index) => (days.length - 1 - index) % step === 0 && (
+          <span key={day.date} style={{ left: `${place(index)}%`, transform: `translateX(${place(index) > 94 ? -70 : place(index) < 5 ? -20 : -50}%)` }}>{day.date === today ? "Today" : shortDay(day.date)}</span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function HourPanel({ rows, metric }) {
+  const hours = Array.from({ length: 24 }, (_, hour) => total(rows.filter((row) => row.hour === hour), metric));
+  const most = Math.max(...hours);
+  const busiest = hours.indexOf(most);
+  return (
+    <section className={styles.panel} aria-label="Time of day">
+      <div className={styles.panelHead}><h2 className={styles.hourTitle}>Time of day</h2><span>{most ? `Busiest at ${clock(busiest)}` : "Nothing yet"}</span></div>
+      <ul className={styles.hours}>
+        {hours.map((count, hour) => (
+          <li key={hour} title={`${clock(hour)}: ${format(count)} ${unit(count, metric)}`} data-busiest={Boolean(count) && hour === busiest}>
+            <span className={styles.hidden}>{clock(hour)}: {format(count)}</span><i style={{ height: `${most ? (count / most) * 100 : 0}%` }} />
+          </li>
+        ))}
+      </ul>
+      <div className={styles.clocks} aria-hidden="true"><span>12 AM</span><span>6 AM</span><span>12 PM</span><span>6 PM</span></div>
+    </section>
+  );
+}
+
+function RankPanel({ title, rows, metric, whole }) {
+  const ranked = useMemo(() => {
+    const byName = new Map();
+    for (const row of rows) byName.set(row.name, (byName.get(row.name) || 0) + row[metric]);
+    return [...byName].filter(([, count]) => count).sort((left, right) => right[1] - left[1]).slice(0, 4);
+  }, [rows, metric]);
+  return (
+    <section className={styles.panel} aria-label={title}>
+      <div className={styles.panelHead}><h2>{title}</h2></div>
+      {ranked.length ? (
+        <ul className={styles.ranks}>
+          {ranked.map(([name, count]) => (
+            <li key={name}><div><span title={name}>{name}</span><b>{format(count)}</b></div><i><i style={{ width: `${Math.min(100, (count / whole) * 100)}%` }} /></i></li>
+          ))}
+        </ul>
+      ) : <p className={styles.quiet}>Nothing yet</p>}
+    </section>
+  );
+}
+
+function VisitList({ visits, today, yesterday, picked, listed }) {
+  const [all, setAll] = useState(false);
+  const shown = visits.slice(0, LIST_LENGTH);
+  return (
+    <section className={styles.side} aria-label="Latest visits">
+      <div className={styles.sideHead}><h2>Latest visits</h2><span>{visits.length > LIST_LENGTH ? `Last ${LIST_LENGTH}` : format(visits.length)}</span></div>
+      <div className={styles.visits} data-all={all}>
+        {shown.length === 0 && <p className={styles.quiet}>{!listed ? "This day is too far back to list its visits." : picked ? "No visits on this day." : "No visits yet."}</p>}
+        <ol>
+          {shown.map((visit, index) => (
+            <li key={index}>
+              {(index === 0 || shown[index - 1].date !== visit.date) && <h3>{visit.date === today ? "Today" : visit.date === yesterday ? "Yesterday" : longDay(visit.date)}</h3>}
+              <div><time>{visit.time}</time><p title={visit.place}><strong>{visit.place}</strong>{visit.source}, {visit.device}</p></div>
+            </li>
+          ))}
+        </ol>
+        {shown.length > 8 && !all && <button type="button" className={styles.more} onClick={() => setAll(true)}>Show {shown.length - 8} more</button>}
+      </div>
+    </section>
+  );
+}
+
+function AccountWindow({ dialogRef, username, message }) {
+  const close = () => dialogRef.current?.close();
+  return (
+    <dialog ref={dialogRef} className={styles.account} aria-labelledby="account-title" onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
+      <div>
+        <div className={styles.accountHead}><h2 id="account-title">Account</h2><button type="button" className={styles.soft} onClick={close}>Close</button></div>
+        {message && <p className={styles.message} data-good={Boolean(message.good)} role={message.good ? "status" : "alert"}>{message.text}</p>}
+        <form id="login-form" action={changeCredentialsAction}>
+          <label><span>Username</span><input name="username" type="text" defaultValue={username} autoComplete="username" autoCapitalize="none" spellCheck="false" minLength={3} maxLength={64} required /></label>
+          <label><span>New password<small>12 characters or more</small></span><input name="newPassword" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
+          <label><span>New password again</span><input name="confirmPassword" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
+          <label><span>Current password<small>To confirm it’s you</small></span><input name="currentPassword" type="password" autoComplete="current-password" required /></label>
+        </form>
+        <div className={styles.accountEnd}>
+          <button type="submit" form="login-form" className={styles.main}>Save new login</button>
+          <form action={logoutAction}><button type="submit" className={styles.soft}>Sign out</button></form>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
+export default function AnalyticsExplorer({ data, username, message }) {
+  const [range, setRange] = useState(30);
+  const [chosen, setChosen] = useState(null);
+  const [metric, setMetric] = useState("visitors");
+  const [dark, toggleDark] = useDark();
+  const phone = useMedia("(max-width: 640px)");
+  const accountRef = useRef(null);
+  const router = useRouter();
+  const [loading, startLoading] = useTransition();
+
+  // Coming back from saving a login, show how it went.
+  useEffect(() => {
+    if (!message) return;
+    if (!accountRef.current?.open) accountRef.current?.showModal();
+    window.history.replaceState(null, "", window.location.pathname);
+  }, [message]);
+
+  const daily = data.daily || [];
+  const today = daily.at(-1)?.date;
+  const days = range === 1 ? 7 : range; // Today is shown inside its week
+  const picked = range === 1 ? today : chosen;
+  const charted = daily.slice(-days);
+  const from = picked || charted[0]?.date;
+  const to = picked || today;
+  const inside = (rows) => (rows || []).filter((row) => row.date >= from && row.date <= to);
+  const selected = inside(daily);
+  const now = total(selected, metric);
+  const visits = inside(data.recent);
+  // Without the source totals, count the visits in the list instead.
+  const sources = data.sources ? inside(data.sources) : visits.map((visit) => ({ name: visit.source, visitors: 1, pageviews: 1 }));
+
+  function pick(date) {
+    if (range === 1) setRange(7);
+    setChosen(date);
+  }
+
+  return (
+    <div className={`${studio.theme} ${styles.app}`}>
+      <header className={styles.header}>
+        <div className={styles.brand}><BrandMark className={styles.mark} /><div><h1>Analytics</h1>{data.updatedAt && <p>Updated {data.updatedAt}</p>}</div></div>
+        <div className={styles.ranges} role="group" aria-label="How far back">
+          {RANGES.map(([count, name]) => <button key={count} type="button" aria-pressed={range === count} onClick={() => { setRange(count); setChosen(null); }}>{name}</button>)}
+        </div>
+        <div className={styles.tools}>
+          <button type="button" onClick={toggleDark} aria-label={dark ? "Switch to light" : "Switch to dark"}>
+            <svg width="1.25rem" height="1.25rem" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {dark ? <><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" /></> : <path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z" />}
+            </svg>
+          </button>
+          <button type="button" onClick={() => accountRef.current?.showModal()}>Account</button>
+        </div>
+      </header>
+
+      {data.failed ? (
+        <main className={styles.problem}>
+          <h2>Your numbers didn’t load</h2>
+          <p>PostHog didn’t answer. Visits are counted separately from this page, so nothing is lost.</p>
+          <button type="button" className={styles.main} disabled={loading} onClick={() => startLoading(() => router.refresh())}>{loading ? "Trying…" : "Try again"}</button>
+        </main>
+      ) : (
+        <main className={styles.columns}>
+          <VisitList key={`${from} ${to}`} visits={visits} today={today} yesterday={daily.at(-2)?.date} picked={picked} listed={!data.recentFrom || to >= data.recentFrom} />
+          <div className={styles.work}>
+            <section className={styles.stage} aria-label="Visits over time">
+              <div className={styles.stageHead}>
+                <div className={styles.metrics} role="group" aria-label="What to count">
+                  {[["visitors", "Visitors"], ["pageviews", "Page views"]].map(([key, name]) => (
+                    <button key={key} type="button" aria-pressed={metric === key} onClick={() => setMetric(key)}><span>{name}</span><strong>{format(total(selected, key))}</strong></button>
+                  ))}
+                </div>
+                <div className={styles.about}>
+                  <div aria-live="polite">
+                    <p>{!picked ? `${shortDay(from)} to ${shortDay(to)}` : picked === today ? "Today so far" : longDay(picked)}</p>
+                    <p>{comparison({ daily, days, picked, today, metric, now })}</p>
+                  </div>
+                  {chosen && range !== 1 && <button type="button" className={styles.main} onClick={() => setChosen(null)}>Show all {days} days</button>}
+                </div>
+              </div>
+              <DayChart {...{ metric, picked, pick, today, phone }} days={charted} />
+            </section>
+            <div className={styles.small}>
+              <HourPanel rows={inside(data.hourly)} metric={metric} />
+              <RankPanel title="Came from" rows={sources} metric={metric} whole={data.sources ? now : visits.length} />
+              <RankPanel title="Pages" rows={inside(data.pages)} metric={metric} whole={now} />
+            </div>
+          </div>
+        </main>
+      )}
+      <AccountWindow dialogRef={accountRef} username={username} message={message} />
+    </div>
   );
 }
